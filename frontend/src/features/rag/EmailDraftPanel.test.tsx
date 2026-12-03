@@ -27,6 +27,7 @@ const mockAuthValue: AuthContextType = {
   accessToken: 'mock_jwt_token_123',
   isAuthenticated: true,
   login: vi.fn(),
+  register: vi.fn(),
   logout: vi.fn(),
 }
 

@@ -9,11 +9,20 @@ export interface AuthUser {
   role: string
 }
 
+export interface RegisterPayload {
+  companyName: string
+  firstName: string
+  lastName: string
+  email: string
+  password: string
+}
+
 export interface AuthContextType {
   user: AuthUser | null
   accessToken: string | null
   isAuthenticated: boolean
   login: (email: string, password: string) => Promise<void>
+  register: (payload: RegisterPayload) => Promise<void>
   logout: () => void
 }
 

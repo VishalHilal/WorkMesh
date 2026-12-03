@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context'
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const DEMO_ACCOUNTS = [
-  { role: 'Admin', name: 'Priya Patel', email: 'admin@workmesh.test' },
   { role: 'Manager', name: 'Rohan Verma', email: 'manager.eng@workmesh.test' },
   { role: 'Employee', name: 'Karan Mehta', email: 'employee.dev@workmesh.test' },
 ]
@@ -156,28 +155,37 @@ export function LoginPage() {
         </form>
 
         {/* Demo Credentials Quick-Select Pill Box */}
-        <div className="pt-4 border-t border-slate-100">
-          <p className="text-xs font-medium text-slate-500 text-center mb-2.5">
-            Quick demo sign-in
-          </p>
-          <div className="grid grid-cols-3 gap-2">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                onClick={() => handleFillDemo(acc.email)}
-                className="p-2 text-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/60 hover:border-indigo-300 transition-colors cursor-pointer"
-                title={`Sign in as ${acc.name} (${acc.role})`}
-              >
-                <span className="block text-xs font-bold text-slate-800 leading-tight">
-                  {acc.role}
-                </span>
-                <span className="block text-[10px] text-slate-500 truncate mt-0.5">
-                  {acc.name.split(' ')[0]}
-                </span>
-              </button>
-            ))}
+        <div className="pt-4 border-t border-slate-100 space-y-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500 text-center mb-2.5">
+              Quick demo sign-in
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => handleFillDemo(acc.email)}
+                  className="p-2 text-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/60 hover:border-indigo-300 transition-colors cursor-pointer"
+                  title={`Sign in as ${acc.name} (${acc.role})`}
+                >
+                  <span className="block text-xs font-bold text-slate-800 leading-tight">
+                    {acc.role}
+                  </span>
+                  <span className="block text-[10px] text-slate-500 truncate mt-0.5">
+                    {acc.name.split(' ')[0]}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
+
+          <p className="text-center text-xs text-slate-500">
+            Want your own isolated workspace?{' '}
+            <Link to="/signup" className="font-semibold text-indigo-600 hover:text-indigo-500">
+              Create a free workspace
+            </Link>
+          </p>
         </div>
       </div>
     </div>
