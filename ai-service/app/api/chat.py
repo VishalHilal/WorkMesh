@@ -26,6 +26,7 @@ def chat_with_knowledge_base(payload: ChatRequest) -> ChatResponse:
                 top_k=payload.top_k,
                 threshold=payload.threshold,
                 document_ids=payload.document_ids,
+                user_memories=payload.user_memories,
             )
 
         return ChatResponse(success=True, data=chat_data)

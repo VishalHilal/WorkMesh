@@ -20,6 +20,7 @@ export interface RagChatPayload {
   threshold?: number | undefined
   chat_history?: ChatMessage[] | undefined
   document_ids?: string[] | undefined
+  user_memories?: string[] | undefined
 }
 
 export interface RagAgentStep {

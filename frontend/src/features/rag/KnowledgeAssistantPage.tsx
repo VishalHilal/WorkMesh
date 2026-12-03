@@ -26,6 +26,7 @@ import {
   FileEdit,
   Workflow,
   Mail,
+  Brain,
 } from 'lucide-react'
 import { useAuth } from '../../context'
 import { AppShell } from '../../components/AppShell'
@@ -34,6 +35,7 @@ import { EmailDraftPanel } from './EmailDraftPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
 import { ArtifactDownloadCard } from './ArtifactDownloadCard'
 import { OutboxModal } from './OutboxModal'
+import { MemoriesDrawer } from './MemoriesDrawer'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
 
 const STARTER_PROMPTS = [
@@ -48,6 +50,7 @@ export function KnowledgeAssistantPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputValue, setInputValue] = useState('')
   const [outboxOpen, setOutboxOpen] = useState(false)
+  const [memoriesOpen, setMemoriesOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
@@ -338,6 +341,16 @@ export function KnowledgeAssistantPage() {
           >
             <Mail className="w-4 h-4 text-indigo-600" />
             <span className="hidden sm:inline">Outbox</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMemoriesOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
+            title="Saved Long-Term Memories"
+            aria-label="Open Saved Memories"
+          >
+            <Brain className="w-4 h-4 text-indigo-600" />
+            <span className="hidden sm:inline">Memories</span>
           </button>
         </div>
       }
@@ -879,6 +892,13 @@ export function KnowledgeAssistantPage() {
         onClose={() => setOutboxOpen(false)}
         accessToken={accessToken ?? ''}
         userRole={user?.role}
+      />
+
+      {/* Saved Long-Term Memories Modal */}
+      <MemoriesDrawer
+        open={memoriesOpen}
+        onClose={() => setMemoriesOpen(false)}
+        accessToken={accessToken ?? ''}
       />
     </AppShell>
   )

@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/db.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { sendRagChat, RagServiceError } from '../services/rag.service.js'
-import { runSupervisorAgent, AgentServiceError } from '../services/agent.service.js'
+import { runSupervisorAgent, extractUserMemories, AgentServiceError } from '../services/agent.service.js'
 import { recordAuditEvent } from '../lib/audit.js'
 
 const ragRouter = Router()
@@ -379,12 +379,21 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       } | undefined
     }
 
+    const savedMemories = await (prisma.userMemory?.findMany({
+      where: { companyId, userId },
+      orderBy: { updatedAt: 'desc' },
+      take: 15,
+      select: { content: true },
+    }) ?? Promise.resolve([])).catch(() => [])
+    const userMemories = savedMemories.map((m) => m.content)
+
     if (mode === 'agent') {
       const agentResult = await runSupervisorAgent({
         company_id: companyId,
         query,
         chat_history: historyToSend,
         document_ids,
+        user_memories: userMemories,
       })
 
       let persistedDraftPayload:
@@ -442,6 +451,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         threshold,
         chat_history: historyToSend,
         document_ids,
+        user_memories: userMemories,
       })
 
       chatData = {
@@ -485,6 +495,28 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       } catch (saveErr) {
         console.warn('Failed to persist thread message:', saveErr)
       }
+    }
+
+    // Async best-effort long-term memory extraction scoped to (companyId, userId)
+    if (typeof extractUserMemories === 'function') {
+      void extractUserMemories(query)
+        .then(async (extracted) => {
+          if (!extracted.length || !prisma.userMemory) return
+          const existingSet = new Set(userMemories.map((m) => m.toLowerCase()))
+          for (const item of extracted) {
+            if (existingSet.has(item.content.toLowerCase())) continue
+            await prisma.userMemory.create({
+              data: {
+                companyId,
+                userId,
+                category: item.category,
+                content: item.content,
+              },
+            })
+            existingSet.add(item.content.toLowerCase())
+          }
+        })
+        .catch(() => {})
     }
 
     res.status(200).json({

@@ -11,6 +11,7 @@ from app.services.guardrails import (
     validate_user_input,
 )
 from app.services.llm import call_gemini_api
+from app.services.memory import build_memory_system_suffix
 from app.services.retriever import retrieve_relevant_chunks
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ def run_rag_pipeline(
     top_k: int = 5,
     threshold: float = 0.3,
     document_ids: list[str] | None = None,
+    user_memories: list[str] | None = None,
 ) -> ChatData:
     """Run full RAG pipeline: multi-tenant retrieval, prompt augmentation, and Gemini LLM synthesis."""
     # 0. Pre-LLM input guardrail
@@ -164,8 +166,9 @@ def run_rag_pipeline(
     user_prompt = build_user_prompt(query, chunks)
 
     # 4. Invoke Google Gemini Flash
+    effective_system_prompt = SYSTEM_PROMPT + build_memory_system_suffix(user_memories)
     raw_answer = call_gemini_api(
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=effective_system_prompt,
         user_prompt=user_prompt,
         chat_history=chat_history,
     )

@@ -16,6 +16,7 @@ class AgentState(TypedDict, total=False):
     query: str
     messages: Annotated[list[dict[str, Any]], operator.add]
     document_ids: list[str] | None
+    user_memories: list[str]
 
     # Routing and active worker
     current_agent: str

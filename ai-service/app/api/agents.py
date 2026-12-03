@@ -27,6 +27,7 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
             query=payload.query,
             chat_history=chat_history_dicts,
             document_ids=payload.document_ids,
+            user_memories=payload.user_memories,
         )
 
         return AgentRunResponse(
