@@ -20,6 +20,15 @@ def human_approval_node(state: AgentState) -> dict[str, Any]:
     """
     draft_payload: dict[str, Any] = state.get("draft_payload") or {}
     approval_token: str = str(uuid.uuid4())
+    agent_steps = list(state.get("agent_steps") or [])
+    agent_steps.append(
+        {
+            "step": "human_approval",
+            "label": "Human-in-the-Loop Gate",
+            "status": "pending",
+            "detail": f"Paused execution for review (token: {approval_token[:8]}...)",
+        }
+    )
 
     logger.info(
         "Human approval required — token=%s  draft_to=%s",
@@ -33,4 +42,5 @@ def human_approval_node(state: AgentState) -> dict[str, Any]:
         "approved": False,
         "rejected": False,
         "draft_payload": draft_payload,
+        "agent_steps": agent_steps,
     }

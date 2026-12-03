@@ -35,6 +35,7 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
                 answer=result["answer"],
                 agent_handled=result["agent_handled"],
                 agent_path=result["agent_path"],
+                agent_steps=result.get("agent_steps", []),
                 citations=result["citations"],
                 iterations=result["iterations"],
                 pending_approval=result.get("pending_approval", False),

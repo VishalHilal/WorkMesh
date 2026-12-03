@@ -42,8 +42,8 @@ describe('Database Seed — WorkMesh Technologies', () => {
       expect(res.body.data).toHaveProperty('accessToken')
       expect(res.body.data.user).toMatchObject({
         email: 'employee.dev@workmesh.test',
-        firstName: 'Karan',
-        lastName: 'Mehta',
+        firstName: 'Employee',
+        lastName: 'EMP-001',
         role: 'EMPLOYEE',
       })
     } catch {

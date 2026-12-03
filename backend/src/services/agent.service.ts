@@ -22,10 +22,18 @@ export interface EmailDraftPayload {
   cc: string[]
 }
 
+export interface AgentStep {
+  step: string
+  label: string
+  status: string
+  detail: string
+}
+
 export interface AgentRunResponseData {
   answer: string
   agent_handled: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
   agent_path: string[]
+  agent_steps?: AgentStep[] | undefined
   citations: AgentCitation[]
   iterations: number
   pending_approval?: boolean | undefined

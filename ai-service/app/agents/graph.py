@@ -92,6 +92,14 @@ def run_agent_workflow(
             "answer": SAFE_REFUSAL_MESSAGE,
             "agent_handled": "supervisor",
             "agent_path": ["guardrail"],
+            "agent_steps": [
+                {
+                    "step": "guardrail",
+                    "label": "Input Guardrail",
+                    "status": "blocked",
+                    "detail": f"Blocked by rule: {guard.rule}",
+                }
+            ],
             "citations": [],
             "iterations": 0,
             "pending_approval": False,
@@ -106,6 +114,14 @@ def run_agent_workflow(
         "document_ids": document_ids,
         "iteration_count": 0,
         "agent_path": [],
+        "agent_steps": [
+            {
+                "step": "guardrail",
+                "label": "Input Guardrail",
+                "status": "passed",
+                "detail": "Query validated (no prompt injection detected)",
+            }
+        ],
         "citations": [],
     }
 
@@ -122,11 +138,29 @@ def run_agent_workflow(
         or "I was unable to synthesize a response for this request."
     )
     answer, redacted_rules = redact_sensitive_output(raw_answer)
+    agent_steps = list(final_state.get("agent_steps") or [])
     if redacted_rules:
         logger.warning(
             "Redacted sensitive output in agent response for company '%s' (rules=%s)",
             company_id,
             redacted_rules,
+        )
+        agent_steps.append(
+            {
+                "step": "output_guardrail",
+                "label": "PII & Secret Guardrail",
+                "status": "redacted",
+                "detail": f"Redacted sensitive patterns: {', '.join(redacted_rules)}",
+            }
+        )
+    else:
+        agent_steps.append(
+            {
+                "step": "output_guardrail",
+                "label": "PII & Secret Guardrail",
+                "status": "passed",
+                "detail": "No sensitive secrets or PII detected",
+            }
         )
     agent_handled = final_state.get("current_agent") or "supervisor"
     agent_path = final_state.get("agent_path") or ["supervisor"]
@@ -141,6 +175,7 @@ def run_agent_workflow(
         "answer": answer,
         "agent_handled": agent_handled,
         "agent_path": agent_path,
+        "agent_steps": agent_steps,
         "citations": citations,
         "iterations": iterations,
         "pending_approval": pending_approval,

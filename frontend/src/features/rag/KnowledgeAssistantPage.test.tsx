@@ -540,4 +540,68 @@ describe('KnowledgeAssistantPage', () => {
       expect(screen.getByText('supervisor → office_agent')).toBeInTheDocument()
     })
   })
+
+  it('renders and toggles collapsible Agent Steps timeline when agentSteps are returned', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url === '/api/v1/rag/threads') {
+          return {
+            ok: true,
+            json: async () => ({ success: true, data: [] }),
+          }
+        }
+        if (url === '/api/v1/rag/chat') {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              data: {
+                query: 'Check leave policy',
+                answer: 'You get 20 days of annual leave.',
+                citations: [],
+                model: 'gemini-3.5-flash-lite',
+                grounded: true,
+                agentHandled: 'knowledge_agent',
+                agentPath: ['supervisor', 'knowledge_agent'],
+                agentSteps: [
+                  {
+                    step: 'guardrail',
+                    label: 'Input Guardrail',
+                    status: 'passed',
+                    detail: 'Query validated (no prompt injection detected)',
+                  },
+                  {
+                    step: 'pgvector_retrieve',
+                    label: 'Semantic Retrieval',
+                    status: 'passed',
+                    detail: 'Retrieved 3 matching chunks (top score: 0.91)',
+                  },
+                ],
+                iterations: 1,
+                mode: 'agent',
+              },
+            }),
+          }
+        }
+        return { ok: true, json: async () => ({}) }
+      })
+    )
+
+    renderPage()
+
+    const input = screen.getByPlaceholderText(/Ask a question about your company's documents/i)
+    fireEvent.change(input, { target: { value: 'Check leave policy' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const toggleBtn = await screen.findByRole('button', { name: /Agent Steps \(2\)/i })
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Retrieved 3 matching chunks (top score: 0.91)')).not.toBeInTheDocument()
+
+    fireEvent.click(toggleBtn)
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Input Guardrail')).toBeInTheDocument()
+    expect(screen.getByText('Semantic Retrieval')).toBeInTheDocument()
+    expect(screen.getByText('Retrieved 3 matching chunks (top score: 0.91)')).toBeInTheDocument()
+  })
 })

@@ -16,6 +16,13 @@ class Citation(BaseModel):
     similarity_score: float
 
 
+class AgentStep(BaseModel):
+    step: str
+    label: str
+    status: str
+    detail: str
+
+
 class ChatRequest(BaseModel):
     company_id: str = Field(
         ..., min_length=1, description="Tenant company ID for strict scoping"
@@ -46,6 +53,7 @@ class ChatData(BaseModel):
     citations: list[Citation]
     model: str
     grounded: bool
+    agent_steps: list[AgentStep] = Field(default_factory=list)
     usage: dict[str, Any] | None = None
 
 
