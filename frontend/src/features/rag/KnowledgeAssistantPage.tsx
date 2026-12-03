@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -47,8 +48,10 @@ const STARTER_PROMPTS = [
 
 export function KnowledgeAssistantPage() {
   const { user, accessToken } = useAuth()
+  const location = useLocation()
+  const initialPromptFromNav = (location.state as { initialPrompt?: string } | null)?.initialPrompt ?? ''
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [inputValue, setInputValue] = useState('')
+  const [inputValue, setInputValue] = useState(initialPromptFromNav)
   const [outboxOpen, setOutboxOpen] = useState(false)
   const [memoriesOpen, setMemoriesOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
@@ -356,7 +359,7 @@ export function KnowledgeAssistantPage() {
       }
     >
       {/* Main Workspace with Thread Sidebar & Chat Container */}
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 sm:py-3 h-[calc(100dvh-4rem)] w-full flex gap-4 min-h-0 min-w-0 overflow-hidden">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:py-3 h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] w-full flex gap-4 min-h-0 min-w-0 overflow-hidden">
         {/* Left Sidebar: Conversation Threads (Drawer on mobile, inline panel on md+) */}
         {isSidebarOpen && (
           <div className="fixed inset-0 z-40 flex md:static md:inset-auto md:z-auto">
@@ -513,7 +516,7 @@ export function KnowledgeAssistantPage() {
           <div
             role="region"
             aria-label="Conversation messages"
-            className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-2xs overflow-y-auto p-3.5 sm:p-5 space-y-5"
+            className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-2xs overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-5"
           >
             {/* Empty Welcome State (ChatGPT-style clean centered layout) */}
             {messages.length === 0 && (
@@ -819,7 +822,7 @@ export function KnowledgeAssistantPage() {
           {/* Bottom Chat Query Input Bar with Unified Controls */}
           <form
             onSubmit={handleSubmit}
-            className="mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
+            className="shrink-0 sticky bottom-0 z-10 mt-2 sm:mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
           >
             {/* Mode Toggle */}
             <div className="flex items-center justify-between gap-2 pb-2 mb-1.5 border-b border-slate-100">

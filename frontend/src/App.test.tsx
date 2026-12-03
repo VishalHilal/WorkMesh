@@ -108,7 +108,7 @@ describe('Authentication & Protected Routes', () => {
       expect(
         screen.getByRole('heading', { name: 'Your company workspace, connected.' }),
       ).toBeInTheDocument()
-      expect(screen.getByText(/Welcome back, Karan/)).toBeInTheDocument()
+      expect(screen.getByText(/Good (morning|afternoon|evening), Karan/i)).toBeInTheDocument()
       // Regular employees do NOT see the Manage Employees admin link
       expect(screen.queryByText(/Manage Employees/)).not.toBeInTheDocument()
     })
