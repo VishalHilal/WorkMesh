@@ -41,6 +41,7 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
                 pending_approval=result.get("pending_approval", False),
                 approval_token=result.get("approval_token"),
                 draft_payload=result.get("draft_payload"),
+                artifact_payload=result.get("artifact_payload"),
             ),
         )
     except Exception as exc:

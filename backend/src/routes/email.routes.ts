@@ -4,6 +4,7 @@ import { prisma } from '../lib/db.js'
 import { recordAuditEvent } from '../lib/audit.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { generateEmailDraft, AgentServiceError } from '../services/agent.service.js'
+import { isSafeWebhookUrl } from './connector.routes.js'
 
 const emailRouter = Router()
 
@@ -162,6 +163,26 @@ async function handleDecision(
     }).catch(() => {})
 
     if (targetStatus === 'APPROVED') {
+      // Optionally dispatch to tenant's configured Slack/Discord/HTTP webhook (non-blocking)
+      prisma.workspaceConnector
+        .findUnique({ where: { companyId } })
+        .then((connector) => {
+          if (!connector?.isActive || !isSafeWebhookUrl(connector.webhookUrl)) return
+          const summaryText = `📧 **Approved Email (${existing.subject})**\nTo: ${existing.to}\n\n${existing.body.slice(0, 1200)}`
+          return fetch(connector.webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: summaryText, // Slack-compatible
+              content: summaryText, // Discord-compatible
+              event: 'EMAIL_APPROVED',
+              to: existing.to,
+              subject: existing.subject,
+            }),
+          })
+        })
+        .catch(() => {})
+
       res.status(200).json({
         success: true,
         message: 'Email approved and queued for send',
@@ -179,6 +200,42 @@ async function handleDecision(
  * POST /api/v1/agents/email/approve
  */
 emailRouter.post('/approve', (req, res, next) => handleDecision(req, res, next, 'APPROVED'))
+
+/**
+ * GET /api/v1/agents/email/outbox
+ * List approved/delivered email drafts for the caller's company.
+ */
+emailRouter.get('/outbox', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const items = await prisma.emailDraft.findMany({
+      where: {
+        companyId,
+        status: 'APPROVED',
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        approvalToken: true,
+        to: true,
+        subject: true,
+        body: true,
+        cc: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    })
+
+    res.status(200).json({
+      success: true,
+      data: items,
+    })
+  } catch (err) {
+    next(err)
+  }
+})
 
 /**
  * POST /api/v1/agents/email/reject

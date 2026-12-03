@@ -170,6 +170,7 @@ def run_agent_workflow(
     pending_approval = final_state.get("pending_approval") or False
     approval_token = final_state.get("approval_token") or None
     draft_payload = final_state.get("draft_payload") or None
+    artifact_payload = final_state.get("artifact_payload") or None
 
     return {
         "answer": answer,
@@ -181,4 +182,5 @@ def run_agent_workflow(
         "pending_approval": pending_approval,
         "approval_token": approval_token,
         "draft_payload": draft_payload,
+        "artifact_payload": artifact_payload,
     }

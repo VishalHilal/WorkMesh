@@ -370,6 +370,13 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         body: string
         cc: string[]
       } | undefined
+      artifact_payload?: {
+        file_name: string
+        mime_type: string
+        format: 'csv' | 'xlsx' | 'pdf'
+        file_size: number
+        content_base64: string
+      } | undefined
     }
 
     if (mode === 'agent') {
@@ -425,6 +432,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         iterations: agentResult.iterations,
         mode: 'agent',
         ...(persistedDraftPayload ? { draft_payload: persistedDraftPayload } : {}),
+        ...(agentResult.artifact_payload ? { artifact_payload: agentResult.artifact_payload } : {}),
       }
     } else {
       const ragResult = await sendRagChat({

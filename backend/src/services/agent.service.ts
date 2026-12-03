@@ -29,6 +29,14 @@ export interface AgentStep {
   detail: string
 }
 
+export interface ArtifactPayload {
+  file_name: string
+  mime_type: string
+  format: 'csv' | 'xlsx' | 'pdf'
+  file_size: number
+  content_base64: string
+}
+
 export interface AgentRunResponseData {
   answer: string
   agent_handled: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
@@ -39,6 +47,7 @@ export interface AgentRunResponseData {
   pending_approval?: boolean | undefined
   approval_token?: string | null | undefined
   draft_payload?: EmailDraftPayload | null | undefined
+  artifact_payload?: ArtifactPayload | null | undefined
 }
 
 export interface EmailDraftGeneratePayload {

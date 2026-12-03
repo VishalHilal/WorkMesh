@@ -10,6 +10,7 @@ import { ragRouter } from './routes/rag.routes.js'
 import { auditRouter } from './routes/audit.routes.js'
 import { emailRouter } from './routes/email.routes.js'
 import { reportRouter } from './routes/report.routes.js'
+import { connectorRouter } from './routes/connector.routes.js'
 import { requestIdMiddleware } from './middleware/requestId.middleware.js'
 import { errorMiddleware } from './middleware/error.middleware.js'
 
@@ -63,6 +64,7 @@ app.use('/api/v1/rag', ragRouter)
 app.use('/api/v1/audit-logs', auditRouter)
 app.use('/api/v1/agents/email', emailRouter)
 app.use('/api/v1/reports', reportRouter)
+app.use('/api/v1/connectors', connectorRouter)
 
 // 404 handler
 app.use((_req, res) => {
