@@ -18,6 +18,7 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
     company_id = state.get("company_id", "")
     query = state.get("query", "")
     document_ids = state.get("document_ids")
+    user_memories = state.get("user_memories") or []
     agent_path = list(state.get("agent_path") or [])
     agent_path.append("knowledge_agent")
     agent_steps = list(state.get("agent_steps") or [])
@@ -38,6 +39,7 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
                 query=query,
                 chat_history=chat_history,
                 document_ids=document_ids,
+                user_memories=user_memories,
             )
             answer = rag_result.answer
             citations = [cit.model_dump() for cit in rag_result.citations]

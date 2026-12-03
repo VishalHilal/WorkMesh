@@ -59,6 +59,7 @@ model Company {
   emailDrafts         EmailDraft[]
   generatedReports    GeneratedReport[]
   workspaceConnector  WorkspaceConnector?
+  userMemories        UserMemory[]
 
   @@map("companies")
 }
@@ -79,6 +80,7 @@ model User {
   conversationThreads ConversationThread[]
   emailDrafts         EmailDraft[]
   generatedReports    GeneratedReport[]
+  userMemories        UserMemory[]
 
   @@map("users")
 }
@@ -224,4 +226,20 @@ model WorkspaceConnector {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@map("workspace_connectors")
+}
+
+model UserMemory {
+  id        String   @id @default(cuid())
+  companyId String
+  userId    String
+  category  String   @default("preference")
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, userId, updatedAt(sort: Desc)])
+  @@map("user_memories")
 }

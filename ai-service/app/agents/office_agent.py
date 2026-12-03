@@ -10,6 +10,7 @@ from app.mcp.artifact_tools import ArtifactFormat, ArtifactGenerateInput
 from app.schemas.chat import ChatMessage
 from app.services.artifact_generator import generate_artifact
 from app.services.llm import call_gemini_api
+from app.services.memory import build_memory_system_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -225,8 +226,11 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 f"(`{artifact_payload['file_name']}`). Use the download card below to save it."
             )
         else:
+            effective_prompt = OFFICE_AGENT_SYSTEM_PROMPT + build_memory_system_suffix(
+                state.get("user_memories")
+            )
             draft = call_gemini_api(
-                system_prompt=OFFICE_AGENT_SYSTEM_PROMPT,
+                system_prompt=effective_prompt,
                 user_prompt=f"Office Task Request: {query}",
                 chat_history=chat_history,
             )

@@ -5,6 +5,7 @@ export interface AgentRunPayload {
   query: string
   chat_history?: Array<{ role: 'user' | 'assistant'; content: string }> | undefined
   document_ids?: string[] | undefined
+  user_memories?: string[] | undefined
 }
 
 export interface AgentCitation {
@@ -214,6 +215,43 @@ export async function generateEmailDraft(
       503,
       'AI_SERVICE_UNAVAILABLE'
     )
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+export interface ExtractedMemoryItem {
+  category: string
+  content: string
+}
+
+/**
+ * Ask the AI service to extract durable long-term memories from a user query (best-effort).
+ */
+export async function extractUserMemories(query: string): Promise<ExtractedMemoryItem[]> {
+  const url = `${env.AI_SERVICE_URL}/api/v1/memories/extract`
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 8000)
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Key': env.INTERNAL_API_KEY,
+      },
+      body: JSON.stringify({ query }),
+      signal: controller.signal,
+    })
+
+    if (!response.ok) return []
+    const json = (await response.json()) as {
+      success?: boolean
+      data?: ExtractedMemoryItem[]
+    }
+    return Array.isArray(json.data) ? json.data : []
+  } catch {
+    return []
   } finally {
     clearTimeout(timeoutId)
   }

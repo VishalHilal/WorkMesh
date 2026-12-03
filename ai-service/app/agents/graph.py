@@ -79,6 +79,7 @@ def run_agent_workflow(
     query: str,
     chat_history: list[dict[str, Any]] | None = None,
     document_ids: list[str] | None = None,
+    user_memories: list[str] | None = None,
 ) -> dict[str, Any]:
     """Execute the compiled agent graph with tenant-isolated initial state."""
     guard = validate_user_input(query)
@@ -107,21 +108,33 @@ def run_agent_workflow(
             "draft_payload": None,
         }
 
+    initial_steps = [
+        {
+            "step": "guardrail",
+            "label": "Input Guardrail",
+            "status": "passed",
+            "detail": "Query validated (no prompt injection detected)",
+        }
+    ]
+    if user_memories:
+        initial_steps.append(
+            {
+                "step": "long_term_memory",
+                "label": "Long-Term Memory",
+                "status": "passed",
+                "detail": f"Loaded {len(user_memories)} saved user preference(s)",
+            }
+        )
+
     initial_state: AgentState = {
         "company_id": company_id,
         "query": query,
         "messages": chat_history or [],
         "document_ids": document_ids,
+        "user_memories": user_memories or [],
         "iteration_count": 0,
         "agent_path": [],
-        "agent_steps": [
-            {
-                "step": "guardrail",
-                "label": "Input Guardrail",
-                "status": "passed",
-                "detail": "Query validated (no prompt injection detected)",
-            }
-        ],
+        "agent_steps": initial_steps,
         "citations": [],
     }
 

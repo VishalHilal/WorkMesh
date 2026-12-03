@@ -20,6 +20,10 @@ class AgentRunRequest(BaseModel):
         default=None,
         description="Optional list of document IDs to scope retrieval",
     )
+    user_memories: list[str] = Field(
+        default_factory=list,
+        description="Optional saved long-term user memories",
+    )
 
 
 class AgentRunData(BaseModel):
