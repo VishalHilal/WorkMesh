@@ -9,7 +9,11 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
-from app.mcp.artifact_tools import ArtifactFormat, ArtifactGenerateInput, ArtifactPayload
+from app.mcp.artifact_tools import (
+    ArtifactFormat,
+    ArtifactGenerateInput,
+    ArtifactPayload,
+)
 from app.services.report_generator import _render_pdf_bytes
 
 _MIME_TYPES: dict[ArtifactFormat, str] = {
