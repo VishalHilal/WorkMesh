@@ -211,4 +211,53 @@ describe('Authentication & Protected Routes', () => {
       expect(screen.getByText('employee.dev@workmesh.test')).toBeInTheDocument()
     })
   })
+
+  it('registers a new workspace on /signup and navigates to dashboard', async () => {
+    window.history.pushState({}, '', '/signup')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: {
+            accessToken: 'new_workspace_jwt',
+            user: {
+              id: 'user_new_1',
+              email: 'founder@acme.com',
+              firstName: 'Aarav',
+              lastName: 'Sharma',
+              companyId: 'comp_acme_1',
+              role: 'ADMIN',
+            },
+          },
+        }),
+      }),
+    )
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText(/company \/ workspace name/i), {
+      target: { value: 'Acme Corp' },
+    })
+    fireEvent.change(screen.getByLabelText(/first name/i), {
+      target: { value: 'Aarav' },
+    })
+    fireEvent.change(screen.getByLabelText(/last name/i), {
+      target: { value: 'Sharma' },
+    })
+    fireEvent.change(screen.getByLabelText(/work email/i), {
+      target: { value: 'founder@acme.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/^password/i), {
+      target: { value: 'SecurePass@123' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /create workspace/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Your company workspace, connected.' }),
+      ).toBeInTheDocument()
+    })
+  })
 })

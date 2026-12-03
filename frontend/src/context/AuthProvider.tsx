@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AuthContext, type AuthUser } from './AuthContext'
+import { AuthContext, type AuthUser, type RegisterPayload } from './AuthContext'
 
 const AUTH_STORAGE_KEY = 'workmesh_auth'
 
@@ -89,6 +89,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuth(nextAuth)
   }
 
+  const register = async (payload: RegisterPayload): Promise<void> => {
+    const res = await fetch('/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    const body = await res.json()
+
+    if (!res.ok) {
+      const errorMessage =
+        body?.error?.message ?? 'Registration failed. Please review your details.'
+      throw new Error(errorMessage)
+    }
+
+    const nextAuth: StoredAuth = {
+      accessToken: body.data.accessToken,
+      user: body.data.user,
+    }
+    try {
+      window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextAuth))
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+    setAuth(nextAuth)
+  }
+
   const logout = (): void => {
     try {
       window.localStorage.removeItem(AUTH_STORAGE_KEY)
@@ -105,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessToken: auth.accessToken,
         isAuthenticated: !!auth.accessToken && !!auth.user,
         login,
+        register,
         logout,
       }}
     >

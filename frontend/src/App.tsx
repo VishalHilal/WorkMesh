@@ -4,6 +4,7 @@ import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminRoute } from './components/AdminRoute'
 import { AppShell } from './components/AppShell'
 import { LoginPage } from './features/auth/LoginPage'
+import { SignupPage } from './features/auth/SignupPage'
 import { UserManagementPage } from './features/users/UserManagementPage'
 import { DocumentManagementPage } from './features/documents/DocumentManagementPage'
 import { KnowledgeAssistantPage } from './features/rag/KnowledgeAssistantPage'
@@ -275,6 +276,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignupPage />} />
           <Route
             path="/"
             element={
