@@ -3,7 +3,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.schemas.chat import ChatData, ChatMessage, Citation
+from app.schemas.chat import AgentStep, ChatData, ChatMessage, Citation
 from app.schemas.retrieve import ChunkMatch
 from app.services.guardrails import (
     SAFE_REFUSAL_MESSAGE,
@@ -93,7 +93,24 @@ def run_rag_pipeline(
             citations=[],
             model=settings.gemini_model,
             grounded=False,
+            agent_steps=[
+                AgentStep(
+                    step="guardrail",
+                    label="Input Guardrail",
+                    status="blocked",
+                    detail=f"Blocked by rule: {guard.rule}",
+                )
+            ],
         )
+
+    agent_steps: list[AgentStep] = [
+        AgentStep(
+            step="guardrail",
+            label="Input Guardrail",
+            status="passed",
+            detail="Query validated (no prompt injection detected)",
+        )
+    ]
 
     # 1. Retrieve top-k relevant document chunks for the company
     chunks = retrieve_relevant_chunks(
@@ -112,6 +129,14 @@ def run_rag_pipeline(
             company_id,
             query[:40],
         )
+        agent_steps.append(
+            AgentStep(
+                step="pgvector_retrieve",
+                label="Semantic Retrieval",
+                status="empty",
+                detail="No document chunks met the similarity threshold",
+            )
+        )
         return ChatData(
             query=query,
             answer=(
@@ -122,7 +147,18 @@ def run_rag_pipeline(
             citations=[],
             model=settings.gemini_model,
             grounded=False,
+            agent_steps=agent_steps,
         )
+
+    top_score = max(c.similarity_score for c in chunks)
+    agent_steps.append(
+        AgentStep(
+            step="pgvector_retrieve",
+            label="Semantic Retrieval",
+            status="passed",
+            detail=f"Retrieved {len(chunks)} matching chunks (top score: {top_score:.2f})",
+        )
+    )
 
     # 3. Assemble prompt with context chunks
     user_prompt = build_user_prompt(query, chunks)
@@ -133,12 +169,38 @@ def run_rag_pipeline(
         user_prompt=user_prompt,
         chat_history=chat_history,
     )
+    agent_steps.append(
+        AgentStep(
+            step="gemini_synthesis",
+            label="Grounded Synthesis",
+            status="passed",
+            detail=f"Synthesized cited response with {settings.gemini_model}",
+        )
+    )
+
     answer, redacted_rules = redact_sensitive_output(raw_answer)
     if redacted_rules:
         logger.warning(
             "Redacted sensitive output in RAG response for company '%s' (rules=%s)",
             company_id,
             redacted_rules,
+        )
+        agent_steps.append(
+            AgentStep(
+                step="output_guardrail",
+                label="PII & Secret Guardrail",
+                status="redacted",
+                detail=f"Redacted sensitive patterns: {', '.join(redacted_rules)}",
+            )
+        )
+    else:
+        agent_steps.append(
+            AgentStep(
+                step="output_guardrail",
+                label="PII & Secret Guardrail",
+                status="passed",
+                detail="No sensitive secrets or PII detected",
+            )
         )
 
     # 5. Build structured citations
@@ -150,4 +212,5 @@ def run_rag_pipeline(
         citations=citations,
         model=settings.gemini_model,
         grounded=True,
+        agent_steps=agent_steps,
     )

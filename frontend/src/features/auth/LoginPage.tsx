@@ -5,8 +5,8 @@ import { useAuth } from '../../context'
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const DEMO_ACCOUNTS = [
-  { role: 'Manager', name: 'Rohan Verma', email: 'manager.eng@workmesh.test' },
-  { role: 'Employee', name: 'Karan Mehta', email: 'employee.dev@workmesh.test' },
+  { role: 'Manager', code: 'MGR-001', email: 'manager.eng@workmesh.test' },
+  { role: 'Employee', code: 'EMP-001', email: 'employee.dev@workmesh.test' },
 ]
 
 export function LoginPage() {
@@ -167,13 +167,13 @@ export function LoginPage() {
                   type="button"
                   onClick={() => handleFillDemo(acc.email)}
                   className="p-2 text-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/60 hover:border-indigo-300 transition-colors cursor-pointer"
-                  title={`Sign in as ${acc.name} (${acc.role})`}
+                  title={`Sign in as ${acc.role} (${acc.code})`}
                 >
                   <span className="block text-xs font-bold text-slate-800 leading-tight">
                     {acc.role}
                   </span>
                   <span className="block text-[10px] text-slate-500 truncate mt-0.5">
-                    {acc.name.split(' ')[0]}
+                    {acc.code}
                   </span>
                 </button>
               ))}

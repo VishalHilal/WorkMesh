@@ -114,6 +114,7 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
     query = state.get("query", "")
     agent_path = list(state.get("agent_path") or [])
     agent_path.append("office_agent")
+    agent_steps = list(state.get("agent_steps") or [])
 
     raw_history = state.get("messages") or []
     chat_history = [
@@ -150,12 +151,32 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
         )
         draft_payload = None
 
+    if draft_payload is not None:
+        agent_steps.append(
+            {
+                "step": "office_agent",
+                "label": "Office Agent (MCP Email Draft)",
+                "status": "passed",
+                "detail": f"Prepared structured email draft for {draft_payload.get('to', 'recipient')}",
+            }
+        )
+    else:
+        agent_steps.append(
+            {
+                "step": "office_agent",
+                "label": "Office Agent",
+                "status": "passed",
+                "detail": "Generated structured office memo / action checklist",
+            }
+        )
+
     result: dict[str, Any] = {
         "current_agent": "office_agent",
         "route": "FINISH",
         "final_response": draft,
         "citations": [],
         "agent_path": agent_path,
+        "agent_steps": agent_steps,
     }
     if draft_payload is not None:
         result["draft_payload"] = draft_payload

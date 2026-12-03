@@ -355,6 +355,12 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       grounded: boolean
       agentHandled: string
       agentPath: string[]
+      agentSteps: Array<{
+        step: string
+        label: string
+        status: string
+        detail: string
+      }>
       iterations: number
       mode: 'agent' | 'rag'
       draft_payload?: {
@@ -415,6 +421,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         grounded: (agentResult.citations && agentResult.citations.length > 0) || false,
         agentHandled: agentResult.agent_handled,
         agentPath: agentResult.agent_path,
+        agentSteps: agentResult.agent_steps || [],
         iterations: agentResult.iterations,
         mode: 'agent',
         ...(persistedDraftPayload ? { draft_payload: persistedDraftPayload } : {}),
@@ -437,6 +444,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         grounded: ragResult.grounded,
         agentHandled: 'knowledge_agent',
         agentPath: ['knowledge_agent'],
+        agentSteps: ragResult.agent_steps || [],
         iterations: 1,
         mode: 'rag',
       }

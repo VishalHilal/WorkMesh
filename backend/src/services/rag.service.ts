@@ -22,12 +22,20 @@ export interface RagChatPayload {
   document_ids?: string[] | undefined
 }
 
+export interface RagAgentStep {
+  step: string
+  label: string
+  status: string
+  detail: string
+}
+
 export interface RagChatResponseData {
   query: string
   answer: string
   citations: Citation[]
   model: string
   grounded: boolean
+  agent_steps?: RagAgentStep[] | undefined
 }
 
 export class RagServiceError extends Error {

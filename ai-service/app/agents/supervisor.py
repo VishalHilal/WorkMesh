@@ -52,6 +52,7 @@ def supervisor_node(state: AgentState) -> dict[str, Any]:
     iteration = state.get("iteration_count", 0)
     agent_path = list(state.get("agent_path", []))
     agent_path.append("supervisor")
+    agent_steps = list(state.get("agent_steps") or [])
 
     # Cycle Limit Guardrail: Prevent unbounded execution loops
     if iteration >= MAX_SUPERVISOR_ITERATIONS:
@@ -97,11 +98,20 @@ def supervisor_node(state: AgentState) -> dict[str, Any]:
         }
 
     if greeting_pattern.match(query) and len(query.split()) <= 4:
+        agent_steps.append(
+            {
+                "step": "supervisor",
+                "label": "Supervisor Router",
+                "status": "passed",
+                "detail": "Fast-path greeting handled directly (route: FINISH)",
+            }
+        )
         return {
             "current_agent": "supervisor",
             "route": "FINISH",
             "iteration_count": iteration + 1,
             "agent_path": agent_path,
+            "agent_steps": agent_steps,
             "final_response": "Hello! I am your WorkMesh AI Assistant. I can help search company policies, answer questions from documents, or draft office communications. How can I help you?",
         }
 
@@ -118,10 +128,19 @@ def supervisor_node(state: AgentState) -> dict[str, Any]:
         chosen_route = "knowledge_agent"
 
     logger.info("Supervisor decided next route: %s for query: %s", chosen_route, query[:50])
+    agent_steps.append(
+        {
+            "step": "supervisor",
+            "label": "Supervisor Router",
+            "status": "passed",
+            "detail": f"Classified intent and routed to {chosen_route}",
+        }
+    )
 
     return {
         "current_agent": "supervisor",
         "route": chosen_route,
         "iteration_count": iteration + 1,
         "agent_path": agent_path,
+        "agent_steps": agent_steps,
     }

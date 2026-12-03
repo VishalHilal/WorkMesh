@@ -20,6 +20,7 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
     document_ids = state.get("document_ids")
     agent_path = list(state.get("agent_path") or [])
     agent_path.append("knowledge_agent")
+    agent_steps = list(state.get("agent_steps") or [])
 
     raw_history = state.get("messages") or []
     chat_history = [
@@ -40,6 +41,9 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
             )
             answer = rag_result.answer
             citations = [cit.model_dump() for cit in rag_result.citations]
+            for step in rag_result.agent_steps:
+                if step.step not in ("guardrail", "output_guardrail"):
+                    agent_steps.append(step.model_dump())
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "Knowledge agent execution error for company '%s': %s", company_id, exc
@@ -49,6 +53,14 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
             "Please verify your connection and try again."
         )
         citations = []
+        agent_steps.append(
+            {
+                "step": "knowledge_agent",
+                "label": "Knowledge Agent",
+                "status": "error",
+                "detail": "Document search encountered an unexpected error",
+            }
+        )
 
     return {
         "current_agent": "knowledge_agent",
@@ -56,4 +68,5 @@ def knowledge_agent_node(state: AgentState) -> dict[str, Any]:
         "final_response": answer,
         "citations": citations,
         "agent_path": agent_path,
+        "agent_steps": agent_steps,
     }

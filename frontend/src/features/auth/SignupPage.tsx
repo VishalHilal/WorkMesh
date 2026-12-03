@@ -141,7 +141,7 @@ export function SignupPage() {
                 className={`block w-full rounded-lg border px-3.5 py-2.5 text-slate-900 shadow-2xs placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 sm:text-sm transition-colors ${
                   errors.firstName ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
                 }`}
-                placeholder="Aarav"
+                placeholder="First name"
               />
               {errors.firstName && (
                 <p className="mt-1 text-xs text-red-600 font-medium">{errors.firstName}</p>
@@ -163,7 +163,7 @@ export function SignupPage() {
                 className={`block w-full rounded-lg border px-3.5 py-2.5 text-slate-900 shadow-2xs placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 sm:text-sm transition-colors ${
                   errors.lastName ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
                 }`}
-                placeholder="Sharma"
+                placeholder="Last name"
               />
               {errors.lastName && (
                 <p className="mt-1 text-xs text-red-600 font-medium">{errors.lastName}</p>

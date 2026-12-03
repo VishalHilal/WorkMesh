@@ -30,6 +30,7 @@ import { useAuth } from '../../context'
 import { AppShell } from '../../components/AppShell'
 import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
+import { AgentStepsTimeline } from './AgentStepsTimeline'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
 
 const STARTER_PROMPTS = [
@@ -255,6 +256,7 @@ export function KnowledgeAssistantPage() {
         timestamp: new Date().toISOString(),
         agentHandled: result.data.agentHandled,
         agentPath: result.data.agentPath,
+        agentSteps: result.data.agentSteps,
         iterations: result.data.iterations,
         mode: result.data.mode || chatMode,
         ...(result.data.draft_payload ? { draft_payload: result.data.draft_payload } : {}),
@@ -587,6 +589,11 @@ export function KnowledgeAssistantPage() {
                         )}
                       </div>
                     </div>
+
+                    {/* Collapsible Agent Execution Steps Timeline */}
+                    {message.agentSteps && message.agentSteps.length > 0 && (
+                      <AgentStepsTimeline steps={message.agentSteps} />
+                    )}
 
                     {/* Markdown Formatted Answer Body */}
                     <div className="prose prose-xs sm:prose-sm max-w-none text-slate-800 leading-relaxed font-normal">

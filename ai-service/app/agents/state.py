@@ -27,6 +27,7 @@ class AgentState(TypedDict, total=False):
     final_response: str | None
     citations: list[dict[str, Any]]
     agent_path: list[str]
+    agent_steps: list[dict[str, Any]]
     error: str | None
 
     # Human-in-the-loop approval state (Phase 9 — MCP Email Tools)

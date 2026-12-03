@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.schemas.chat import ChatMessage, Citation
+from app.schemas.chat import AgentStep, ChatMessage, Citation
 
 
 class AgentRunRequest(BaseModel):
@@ -26,6 +26,7 @@ class AgentRunData(BaseModel):
     answer: str
     agent_handled: str
     agent_path: list[str]
+    agent_steps: list[AgentStep] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
     iterations: int = 1
     pending_approval: bool = False

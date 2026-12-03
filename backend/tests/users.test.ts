@@ -132,12 +132,12 @@ describe('Company-Scoped User Management API', () => {
       if (!adminToken) return
 
       const res = await request(server)
-        .get('/api/v1/users?search=Aarav')
+        .get('/api/v1/users?search=SuperAdmin')
         .set('Authorization', `Bearer ${adminToken}`)
 
       expect(res.status).toBe(200)
       expect(res.body.data.length).toBeGreaterThanOrEqual(1)
-      expect(res.body.data[0].firstName).toBe('Aarav')
+      expect(res.body.data[0].firstName).toBe('SuperAdmin')
     })
 
     it('filters users by role', async () => {

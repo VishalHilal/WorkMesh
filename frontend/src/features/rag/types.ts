@@ -14,6 +14,13 @@ export interface EmailDraftPayload {
   cc: string[]
 }
 
+export interface AgentStep {
+  step: string
+  label: string
+  status: string
+  detail: string
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
@@ -24,6 +31,7 @@ export interface ChatMessage {
   timestamp: string
   agentHandled?: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
   agentPath?: string[]
+  agentSteps?: AgentStep[]
   iterations?: number
   mode?: 'rag' | 'agent'
   draft_payload?: EmailDraftPayload
@@ -66,6 +74,7 @@ export interface RagChatResponse {
     threadId?: string
     agentHandled?: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
     agentPath?: string[]
+    agentSteps?: AgentStep[]
     iterations?: number
     mode?: 'rag' | 'agent'
     draft_payload?: EmailDraftPayload
