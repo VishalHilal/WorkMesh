@@ -254,10 +254,10 @@ export function DocumentManagementPage() {
         )}
 
         {/* Filters and Search Bar */}
-        <div className="mb-6 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <span className="text-xs font-medium text-slate-500">Filter:</span>
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['ALL', 'READY', 'PROCESSING', 'PENDING', 'FAILED'] as const).map((status) => (
                 <button
                   key={status}
@@ -323,9 +323,9 @@ export function DocumentManagementPage() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
+            <div className="md:overflow-x-auto">
+              <table className="block md:table w-full text-left border-collapse">
+                <thead className="hidden md:table-header-group">
                   <tr className="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold text-slate-600 uppercase tracking-wider">
                     <th scope="col" className="px-6 py-3.5">Document</th>
                     <th scope="col" className="px-6 py-3.5">Size</th>
@@ -335,35 +335,38 @@ export function DocumentManagementPage() {
                     <th scope="col" className="px-6 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
+                <tbody className="block md:table-row-group divide-y divide-slate-100 text-sm">
                   {documents.map((doc) => (
-                    <tr key={doc.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="font-semibold text-slate-900">{doc.title}</div>
-                        <div className="text-xs text-slate-500 font-mono mt-0.5">{doc.fileName}</div>
+                    <tr
+                      key={doc.id}
+                      className="block md:table-row p-4 md:p-0 space-y-2.5 md:space-y-0 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <td className="block md:table-cell md:px-6 md:py-4">
+                        <div className="font-semibold text-slate-900 break-words">{doc.title}</div>
+                        <div className="text-xs text-slate-500 font-mono truncate mt-0.5">{doc.fileName}</div>
                       </td>
-                      <td className="px-6 py-4 text-slate-600 text-xs tabular-nums">
+                      <td className="inline-block md:table-cell mr-3 md:mr-0 md:px-6 md:py-4 text-slate-600 text-xs tabular-nums">
                         {formatFileSize(doc.fileSize)}
                       </td>
-                      <td className="px-6 py-4 text-slate-600 text-xs">
+                      <td className="inline-block md:table-cell mr-3 md:mr-0 md:px-6 md:py-4 text-slate-600 text-xs">
                         {doc.uploadedBy
                           ? `${doc.uploadedBy.firstName} ${doc.uploadedBy.lastName}`
                           : 'Unknown'}
                       </td>
-                      <td className="px-6 py-4 text-slate-500 text-xs tabular-nums">
+                      <td className="inline-block md:table-cell md:px-6 md:py-4 text-slate-500 text-xs tabular-nums">
                         {formatDate(doc.createdAt)}
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block md:table-cell md:px-6 md:py-4">
                         <DocumentStatusBadge status={doc.status} />
                       </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                      <td className="block md:table-cell md:px-6 md:py-4 md:text-right pt-1 md:pt-4">
+                        <div className="flex flex-wrap items-center md:justify-end gap-2">
                           {canRetryDocument(doc) && (
                             <button
                               type="button"
                               onClick={() => handleRetry(doc)}
                               disabled={retryingId === doc.id}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-md text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer disabled:opacity-50"
                               title="Retry document ingestion"
                             >
                               <RotateCcw className={`w-3.5 h-3.5 ${retryingId === doc.id ? 'animate-spin' : ''}`} />
@@ -373,7 +376,7 @@ export function DocumentManagementPage() {
                           <button
                             type="button"
                             onClick={() => handleDownload(doc)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
                             title="Download document"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -384,7 +387,7 @@ export function DocumentManagementPage() {
                               type="button"
                               onClick={() => handleDelete(doc)}
                               disabled={deletingId === doc.id}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-md text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
                               title="Delete document"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

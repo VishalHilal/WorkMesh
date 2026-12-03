@@ -159,7 +159,8 @@ test.describe('WorkMesh Enterprise E2E Smoke Suite', () => {
 
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Documents', exact: true }).click()
     await expect(page).toHaveURL(/\/documents$/)
-    await expect(page.getByText('Employee Handbook 2026')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Document Hub' })).toBeVisible()
+    await expect(page.getByRole('table').getByText('Employee Handbook 2026')).toBeVisible()
 
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'AI Assistant', exact: true }).click()
     await expect(page).toHaveURL(/\/assistant$/)

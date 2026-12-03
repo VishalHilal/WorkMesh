@@ -137,81 +137,80 @@ export function UserManagementPage() {
           </div>
         </div>
 
-        {/* Table */}
+        {/* Employees Table (responsive stacked cards on mobile, table on md+) */}
         <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-          <table className="min-w-full divide-y divide-slate-100 text-left text-sm">
-            <thead className="bg-slate-50/75 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
-              <tr>
-                <th scope="col" className="px-6 py-3.5">Employee</th>
-                <th scope="col" className="px-6 py-3.5">Role</th>
-                <th scope="col" className="px-6 py-3.5">Status</th>
-                <th scope="col" className="px-6 py-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {isLoading ? (
+          {isLoading ? (
+            <div className="px-6 py-12 text-center text-slate-400">
+              <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+              <span className="text-xs font-medium">Loading employees...</span>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="px-6 py-12 text-center text-slate-500">
+              <p className="text-sm font-medium">No employees found</p>
+              <p className="text-xs text-slate-400 mt-1">Try adjusting your search or role filter.</p>
+            </div>
+          ) : (
+            <table className="block md:table min-w-full divide-y divide-slate-100 text-left text-sm">
+              <thead className="hidden md:table-header-group bg-slate-50/75 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                 <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center text-slate-400">
-                    <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                    <span className="text-xs font-medium">Loading employees...</span>
-                  </td>
+                  <th scope="col" className="px-6 py-3.5">Employee</th>
+                  <th scope="col" className="px-6 py-3.5">Role</th>
+                  <th scope="col" className="px-6 py-3.5">Status</th>
+                  <th scope="col" className="px-6 py-3.5 text-right">Actions</th>
                 </tr>
-              ) : users.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center text-slate-500">
-                    <p className="text-sm font-medium">No employees found</p>
-                    <p className="text-xs text-slate-400 mt-1">Try adjusting your search or role filter.</p>
-                  </td>
-                </tr>
-              ) : (
-                users.map((u) => {
+              </thead>
+              <tbody className="block md:table-row-group divide-y divide-slate-100">
+                {users.map((u) => {
                   const editable = canEditUser(u)
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-800 text-xs font-bold ring-1 ring-slate-200">
+                    <tr
+                      key={u.id}
+                      className="block md:table-row p-4 md:p-0 space-y-3 md:space-y-0 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <td className="block md:table-cell md:px-6 md:py-4 md:whitespace-nowrap">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-800 text-xs font-bold ring-1 ring-slate-200">
                             {u.firstName[0]}
                             {u.lastName[0]}
                           </div>
-                          <div>
-                            <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                              <span>{u.firstName} {u.lastName}</span>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span className="truncate">{u.firstName} {u.lastName}</span>
                               {caller?.id === u.id && (
                                 <span className="text-[11px] font-normal text-slate-400">
                                   (You)
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500 font-mono mt-0.5">{u.email}</div>
+                            <div className="text-xs text-slate-500 font-mono truncate mt-0.5">{u.email}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="inline-block md:table-cell mr-2 md:mr-0 md:px-6 md:py-4 md:whitespace-nowrap">
                         <RoleBadge role={u.role} />
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="inline-block md:table-cell md:px-6 md:py-4 md:whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-medium bg-emerald-50/60 px-2.5 py-0.5 rounded-full border border-emerald-200/60">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                           Active
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-right">
+                      <td className="block md:table-cell md:px-6 md:py-4 md:whitespace-nowrap md:text-right">
                         <button
                           type="button"
                           onClick={() => setEditingUser(u)}
                           disabled={!editable}
-                          className="px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+                          className="w-full sm:w-auto px-3 py-1.5 md:px-2.5 md:py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
                         >
                           Change role
                         </button>
                       </td>
                     </tr>
                   )
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          )}
         </div>
       </main>
 

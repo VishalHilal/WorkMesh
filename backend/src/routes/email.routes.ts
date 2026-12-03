@@ -202,6 +202,39 @@ async function handleDecision(
 emailRouter.post('/approve', (req, res, next) => handleDecision(req, res, next, 'APPROVED'))
 
 /**
+ * GET /api/v1/agents/email/pending
+ * List pending email drafts awaiting human approval for the caller's company.
+ */
+emailRouter.get('/pending', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const items = await prisma.emailDraft.findMany({
+      where: {
+        companyId,
+        status: 'PENDING',
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: {
+        id: true,
+        approvalToken: true,
+        to: true,
+        subject: true,
+        status: true,
+        createdAt: true,
+      },
+    })
+
+    res.status(200).json({
+      success: true,
+      data: items,
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
  * GET /api/v1/agents/email/outbox
  * List approved/delivered email drafts for the caller's company.
  */
