@@ -14,6 +14,14 @@ export interface EmailDraftPayload {
   cc: string[]
 }
 
+export interface ArtifactPayload {
+  file_name: string
+  mime_type: string
+  format: 'csv' | 'xlsx' | 'pdf'
+  file_size: number
+  content_base64: string
+}
+
 export interface AgentStep {
   step: string
   label: string
@@ -35,6 +43,7 @@ export interface ChatMessage {
   iterations?: number
   mode?: 'rag' | 'agent'
   draft_payload?: EmailDraftPayload
+  artifact_payload?: ArtifactPayload
 }
 
 export interface ConversationThreadItem {
@@ -78,6 +87,7 @@ export interface RagChatResponse {
     iterations?: number
     mode?: 'rag' | 'agent'
     draft_payload?: EmailDraftPayload
+    artifact_payload?: ArtifactPayload
   }
   meta: {
     timestamp: string

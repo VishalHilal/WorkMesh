@@ -36,3 +36,4 @@ class AgentState(TypedDict, total=False):
     approved: bool               # Set True by the approve API endpoint
     rejected: bool               # Set True by the reject API endpoint
     draft_payload: dict[str, Any] | None  # Structured email draft for review
+    artifact_payload: dict[str, Any] | None  # Generated downloadable file artifact

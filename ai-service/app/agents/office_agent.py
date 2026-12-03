@@ -6,13 +6,19 @@ import re
 from typing import Any
 
 from app.agents.state import AgentState
+from app.mcp.artifact_tools import ArtifactFormat, ArtifactGenerateInput
 from app.schemas.chat import ChatMessage
+from app.services.artifact_generator import generate_artifact
 from app.services.llm import call_gemini_api
 
 logger = logging.getLogger(__name__)
 
 _EMAIL_INTENT_RE = re.compile(
     r"\b(e-?mail|mail|send\s+(?:a\s+)?(?:note|message|email)|write\s+to|reply\s+to)\b",
+    re.IGNORECASE,
+)
+_ARTIFACT_INTENT_RE = re.compile(
+    r"\b(?:create|generate|make|export|build|prepare|download)\b.*\b(?:csv|xlsx|excel|spreadsheet|pdf)\b|\b(?:csv|xlsx|excel|spreadsheet)\b",
     re.IGNORECASE,
 )
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
@@ -109,6 +115,79 @@ def generate_email_draft_payload(
     }
 
 
+ARTIFACT_JSON_PROMPT = """You are WorkMesh Office Agent generating a structured file artifact (CSV, XLSX, or PDF).
+Return ONLY a valid JSON object (no surrounding markdown or prose) with these exact keys:
+{
+  "title": "Short descriptive file title",
+  "format": "csv",
+  "headers": ["Column 1", "Column 2", "Column 3"],
+  "rows": [
+    ["Value 1", "Value 2", "Value 3"]
+  ],
+  "body_markdown": "Summary or narrative content (required if format is pdf)"
+}
+Allowed format values: "csv", "xlsx", "pdf". Pick "xlsx" if the user mentions Excel or spreadsheet, "pdf" if they mention PDF, otherwise "csv".
+"""
+
+
+def _detect_requested_format(instruction: str) -> ArtifactFormat:
+    lower = instruction.lower()
+    if "xlsx" in lower or "excel" in lower or "spreadsheet" in lower:
+        return "xlsx"
+    if "pdf" in lower:
+        return "pdf"
+    return "csv"
+
+
+def generate_artifact_payload(instruction: str) -> dict[str, Any]:
+    """Generate a structured file artifact via Gemini + MCP artifact generator."""
+    requested_fmt = _detect_requested_format(instruction)
+    raw_output = call_gemini_api(
+        system_prompt=ARTIFACT_JSON_PROMPT,
+        user_prompt=f"Artifact Request: {instruction}",
+        chat_history=[],
+    )
+    candidate = raw_output.strip()
+    block_match = _JSON_BLOCK_RE.search(candidate)
+    if block_match:
+        candidate = block_match.group(1).strip()
+
+    parsed: dict[str, Any] | None = None
+    try:
+        obj = json.loads(candidate)
+        if isinstance(obj, dict):
+            parsed = obj
+    except json.JSONDecodeError:
+        parsed = None
+
+    if parsed:
+        fmt_raw = str(parsed.get("format") or requested_fmt).lower().strip()
+        fmt: ArtifactFormat = fmt_raw if fmt_raw in ("csv", "xlsx", "pdf") else requested_fmt  # type: ignore[assignment]
+        title = str(parsed.get("title") or instruction[:60]).strip() or "WorkMesh Export"
+        headers = [str(h) for h in (parsed.get("headers") or [])] if isinstance(parsed.get("headers"), list) else []
+        rows = [
+            [str(cell) for cell in row]
+            for row in (parsed.get("rows") or [])
+            if isinstance(row, list)
+        ] if isinstance(parsed.get("rows"), list) else []
+        body_md = str(parsed.get("body_markdown") or "").strip()
+    else:
+        fmt = requested_fmt
+        title = instruction[:60].strip() or "WorkMesh Export"
+        headers = ["Item", "Details"]
+        rows = [["Summary", raw_output.strip() or instruction]]
+        body_md = raw_output.strip() or instruction
+
+    spec = ArtifactGenerateInput(
+        title=title,
+        format=fmt,
+        headers=headers,
+        rows=rows,
+        body_markdown=body_md,
+    )
+    return generate_artifact(spec).model_dump()
+
+
 def office_agent_node(state: AgentState) -> dict[str, Any]:
     """Execute enterprise office workflow drafting and action item structuring."""
     query = state.get("query", "")
@@ -124,7 +203,9 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
     ]
 
     is_email = bool(_EMAIL_INTENT_RE.search(query))
+    is_artifact = not is_email and bool(_ARTIFACT_INTENT_RE.search(query))
     draft_payload: dict[str, Any] | None = None
+    artifact_payload: dict[str, Any] | None = None
 
     try:
         if is_email:
@@ -136,6 +217,12 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 f"* **Subject:** {draft_payload['subject']}\n\n"
                 f"{draft_payload['body']}\n\n"
                 "> ⚠️ **WorkMesh Safe Execution Notice**: This draft is awaiting your explicit approval before sending."
+            )
+        elif is_artifact:
+            artifact_payload = generate_artifact_payload(instruction=query)
+            draft = (
+                f"I have generated your **{artifact_payload['format'].upper()}** file "
+                f"(`{artifact_payload['file_name']}`). Use the download card below to save it."
             )
         else:
             draft = call_gemini_api(
@@ -150,6 +237,7 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
             "Please refine your prompt or try again."
         )
         draft_payload = None
+        artifact_payload = None
 
     if draft_payload is not None:
         agent_steps.append(
@@ -158,6 +246,15 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 "label": "Office Agent (MCP Email Draft)",
                 "status": "passed",
                 "detail": f"Prepared structured email draft for {draft_payload.get('to', 'recipient')}",
+            }
+        )
+    elif artifact_payload is not None:
+        agent_steps.append(
+            {
+                "step": "office_agent",
+                "label": "Office Agent (MCP Artifact Tool)",
+                "status": "passed",
+                "detail": f"Generated {artifact_payload['format'].upper()} artifact: {artifact_payload['file_name']}",
             }
         )
     else:
@@ -180,5 +277,7 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
     }
     if draft_payload is not None:
         result["draft_payload"] = draft_payload
+    if artifact_payload is not None:
+        result["artifact_payload"] = artifact_payload
 
     return result

@@ -604,4 +604,57 @@ describe('KnowledgeAssistantPage', () => {
     expect(screen.getByText('Semantic Retrieval')).toBeInTheDocument()
     expect(screen.getByText('Retrieved 3 matching chunks (top score: 0.91)')).toBeInTheDocument()
   })
+
+  it('renders inline ArtifactDownloadCard when artifact_payload is returned', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url === '/api/v1/rag/threads') {
+          return {
+            ok: true,
+            json: async () => ({ success: true, data: [] }),
+          }
+        }
+        if (url === '/api/v1/rag/chat') {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              data: {
+                query: 'Create a CSV of onboarding tasks',
+                answer: 'I have generated your CSV file.',
+                citations: [],
+                model: 'gemini-3.5-flash-lite',
+                grounded: false,
+                agentHandled: 'office_agent',
+                agentPath: ['supervisor', 'office_agent'],
+                iterations: 1,
+                mode: 'agent',
+                artifact_payload: {
+                  file_name: 'onboarding-tasks.csv',
+                  mime_type: 'text/csv;charset=utf-8',
+                  format: 'csv',
+                  file_size: 128,
+                  content_base64: 'VGFzayxTdGF0dXMKU2V0dXAsRG9uZQo=',
+                },
+              },
+            }),
+          }
+        }
+        return { ok: true, json: async () => ({}) }
+      })
+    )
+
+    renderPage()
+
+    const input = screen.getByPlaceholderText(/Ask a question about your company's documents/i)
+    fireEvent.change(input, { target: { value: 'Create a CSV of onboarding tasks' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('artifact-download-card')).toBeInTheDocument()
+      expect(screen.getByText('onboarding-tasks.csv')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Download CSV/i })).toBeInTheDocument()
+    })
+  })
 })

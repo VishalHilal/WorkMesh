@@ -58,6 +58,7 @@ model Company {
   conversationThreads ConversationThread[]
   emailDrafts         EmailDraft[]
   generatedReports    GeneratedReport[]
+  workspaceConnector  WorkspaceConnector?
 
   @@map("companies")
 }
@@ -209,4 +210,18 @@ model GeneratedReport {
 
   @@index([companyId, createdAt(sort: Desc)])
   @@map("generated_reports")
+}
+
+model WorkspaceConnector {
+  id         String   @id @default(cuid())
+  companyId  String   @unique
+  webhookUrl String
+  label      String   @default("Team Webhook")
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_connectors")
 }
