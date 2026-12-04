@@ -331,7 +331,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
   )
 
   return (
-    <div className="min-h-screen bg-[#f6f7fb] text-slate-900 flex font-sans overflow-x-clip">
+    <div className="min-h-dvh bg-[#f6f7fb] text-slate-900 flex font-sans overflow-x-clip">
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden lg:block w-60 shrink-0 sticky top-0 h-screen">
         {sidebarContent}

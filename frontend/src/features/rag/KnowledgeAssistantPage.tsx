@@ -69,6 +69,7 @@ export function KnowledgeAssistantPage() {
   const [editingTitle, setEditingTitle] = useState('')
   const [isLoadingThreads, setIsLoadingThreads] = useState(false)
 
+  const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -107,9 +108,11 @@ export function KnowledgeAssistantPage() {
     return () => clearTimeout(timer)
   }, [fetchThreads])
 
-  // Scroll to bottom on new messages
+  // Scroll only the inner chat container to bottom when messages exist (never scroll outer mobile viewport)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: isLoading ? 'auto' : 'smooth' })
+    const el = messagesContainerRef.current
+    if (!el || messages.length === 0) return
+    el.scrollTop = el.scrollHeight
   }, [messages, isLoading])
 
   // Select and load a thread
@@ -683,6 +686,7 @@ export function KnowledgeAssistantPage() {
 
           {/* Message Stream Area */}
           <div
+            ref={messagesContainerRef}
             role="region"
             aria-label="Conversation messages"
             aria-live="polite"
@@ -691,8 +695,8 @@ export function KnowledgeAssistantPage() {
           >
             {/* Empty Welcome State (ChatGPT-style clean centered layout) */}
             {messages.length === 0 && (
-              <div className="min-h-full flex flex-col justify-between max-w-2xl mx-auto py-6 sm:py-10 px-2 sm:px-4">
-                <div className="flex-1 flex flex-col items-center justify-center text-center py-6">
+              <div className="min-h-full flex flex-col justify-between max-w-2xl mx-auto py-3 sm:py-10 px-2 sm:px-4">
+                <div className="flex-1 flex flex-col items-center justify-center text-center py-3 sm:py-6">
                   <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-2xs mb-4">
                     <Sparkles className="w-6 h-6" />
                   </div>
