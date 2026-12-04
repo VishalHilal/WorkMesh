@@ -11,6 +11,9 @@ function normalizeBaseUrl(raw: string | undefined): string {
  * for local Vite dev proxy and unit tests.
  */
 export function apiUrl(path: string, baseOverride?: string): string {
+  if (baseOverride === undefined && import.meta.env.MODE === 'test') {
+    return path
+  }
   const base = normalizeBaseUrl(baseOverride ?? import.meta.env.VITE_API_URL)
   if (!base) return path
   if (/^https?:\/\//i.test(path)) return path
