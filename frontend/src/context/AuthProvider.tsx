@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AuthContext, type AuthUser, type RegisterPayload } from './AuthContext'
 import { toUserFriendlyError } from '../lib/errors'
+import { apiUrl } from '../lib/api'
 
 const AUTH_STORAGE_KEY = 'workmesh_auth'
 
@@ -38,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!restored) return
 
     let cancelled = false
-    const req = fetch('/api/v1/auth/me', {
+    const req = fetch(apiUrl('/api/v1/auth/me'), {
       headers: { Authorization: `Bearer ${restored.accessToken}` },
     })
     if (!req || typeof req.then !== 'function') return
@@ -64,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const login = async (email: string, password: string): Promise<void> => {
-    const res = await fetch('/api/v1/auth/login', {
+    const res = await fetch(apiUrl('/api/v1/auth/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -93,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const register = async (payload: RegisterPayload): Promise<void> => {
-    const res = await fetch('/api/v1/auth/register', {
+    const res = await fetch(apiUrl('/api/v1/auth/register'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

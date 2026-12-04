@@ -23,7 +23,9 @@ class Settings(BaseSettings):
     # Database
     database_url: str = ""
 
-    # Neon Object Storage S3 configuration
+    # Object Storage configuration (auto uses S3 when AWS_ENDPOINT_URL_S3 is set, else local disk)
+    storage_provider: str = "auto"
+    local_storage_dir: str = ""
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
     aws_endpoint_url_s3: str = ""

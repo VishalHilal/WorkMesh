@@ -12,6 +12,7 @@ import { emailRouter } from './routes/email.routes.js'
 import { reportRouter } from './routes/report.routes.js'
 import { connectorRouter } from './routes/connector.routes.js'
 import { memoryRouter } from './routes/memory.routes.js'
+import { storageRouter } from './routes/storage.routes.js'
 import { requestIdMiddleware } from './middleware/requestId.middleware.js'
 import { errorMiddleware } from './middleware/error.middleware.js'
 
@@ -67,6 +68,7 @@ app.use('/api/v1/agents/email', emailRouter)
 app.use('/api/v1/reports', reportRouter)
 app.use('/api/v1/connectors', connectorRouter)
 app.use('/api/v1/memories', memoryRouter)
+app.use('/api/v1/storage', storageRouter)
 
 // 404 handler
 app.use((_req, res) => {

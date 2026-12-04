@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../../context'
+import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
 import type { AuditLogItem, AuditLogsResponse } from './types'
 import {
@@ -52,7 +53,7 @@ export function AuditLogsPage() {
         params.set('action', actionFilter)
       }
 
-      const res = await fetch(`/api/v1/audit-logs?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/v1/audit-logs?${params.toString()}`), {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },

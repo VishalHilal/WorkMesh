@@ -7,9 +7,6 @@ import workmeshLogo from '../../assets/workmesh-logo.png'
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// Demo shortcuts are shown in dev, or in a deployed build only when explicitly enabled
-const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO === 'true'
-
 const DEMO_ACCOUNTS = [
   { role: 'Manager', code: 'MGR-001', email: 'manager.eng@workmesh.test' },
   { role: 'Employee', code: 'EMP-001', email: 'employee.dev@workmesh.test' },
@@ -188,7 +185,6 @@ export function LoginPage() {
 
         {/* Demo Credentials Quick-Select Pill Box */}
         <div className="pt-4 border-t border-slate-100 space-y-4">
-          {SHOW_DEMO && (
           <div>
             <p className="text-xs font-medium text-slate-500 text-center mb-2.5">
               Quick demo sign-in
@@ -212,7 +208,6 @@ export function LoginPage() {
               ))}
             </div>
           </div>
-          )}
 
           <p className="text-center text-xs text-slate-500">
             Want your own isolated workspace?{' '}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Link, useNavigate } from 'react-router-dom'
 import { AuthProvider, ToastProvider, useAuth } from './context'
+import { apiUrl } from './lib/api'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminRoute } from './components/AdminRoute'
 import { AppShell } from './components/AppShell'
@@ -11,6 +12,8 @@ import { DocumentManagementPage } from './features/documents/DocumentManagementP
 import { KnowledgeAssistantPage } from './features/rag/KnowledgeAssistantPage'
 import { ReportsPage } from './features/reports/ReportsPage'
 import { AuditLogsPage } from './features/audit/AuditLogsPage'
+import { ConnectorsPage } from './features/connectors/ConnectorsPage'
+import { SettingsPage } from './features/settings/SettingsPage'
 import {
   FileText,
   Sparkles,
@@ -63,14 +66,14 @@ function DashboardShell() {
 
     Promise.all([
       Promise.resolve(
-        fetch('/api/v1/documents?limit=4', {
+        fetch(apiUrl('/api/v1/documents?limit=4'), {
           headers: { Authorization: `Bearer ${accessToken}` },
         })
       )
         .then((r) => (r && r.ok ? r.json() : null))
         .catch(() => null),
       Promise.resolve(
-        fetch('/api/v1/agents/email/pending', {
+        fetch(apiUrl('/api/v1/agents/email/pending'), {
           headers: { Authorization: `Bearer ${accessToken}` },
         })
       )
@@ -402,6 +405,22 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ReportsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/connectors"
+            element={
+              <ProtectedRoute>
+                <ConnectorsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute>
+                <SettingsPage />
               </ProtectedRoute>
             }
           />

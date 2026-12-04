@@ -26,18 +26,15 @@ import {
   BookOpen,
   FileEdit,
   Workflow,
-  Mail,
-  Brain,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
 import { toUserFriendlyError } from '../../lib/errors'
+import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
 import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
 import { ArtifactDownloadCard } from './ArtifactDownloadCard'
-import { OutboxModal } from './OutboxModal'
-import { MemoriesDrawer } from './MemoriesDrawer'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
 
 const STARTER_PROMPTS = [
@@ -54,8 +51,6 @@ export function KnowledgeAssistantPage() {
   const initialPromptFromNav = (location.state as { initialPrompt?: string } | null)?.initialPrompt ?? ''
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputValue, setInputValue] = useState(initialPromptFromNav)
-  const [outboxOpen, setOutboxOpen] = useState(false)
-  const [memoriesOpen, setMemoriesOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
@@ -91,7 +86,7 @@ export function KnowledgeAssistantPage() {
     if (!accessToken) return
     setIsLoadingThreads(true)
     try {
-      const res = await fetch('/api/v1/rag/threads', {
+      const res = await fetch(apiUrl('/api/v1/rag/threads'), {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
       if (res.ok) {
@@ -125,7 +120,7 @@ export function KnowledgeAssistantPage() {
     setActiveThreadId(threadId)
 
     try {
-      const res = await fetch(`/api/v1/rag/threads/${threadId}`, {
+      const res = await fetch(apiUrl(`/api/v1/rag/threads/${threadId}`), {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
       const body: { success: boolean; data: ThreadDetail } = await res.json()
@@ -165,7 +160,7 @@ export function KnowledgeAssistantPage() {
     if (!accessToken) return
 
     try {
-      const res = await fetch(`/api/v1/rag/threads/${threadId}`, {
+      const res = await fetch(apiUrl(`/api/v1/rag/threads/${threadId}`), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       })
@@ -190,7 +185,7 @@ export function KnowledgeAssistantPage() {
     }
 
     try {
-      const res = await fetch(`/api/v1/rag/threads/${threadId}`, {
+      const res = await fetch(apiUrl(`/api/v1/rag/threads/${threadId}`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -248,6 +243,15 @@ export function KnowledgeAssistantPage() {
       content: m.content,
     }))
 
+    let memoryEnabled = true
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+        memoryEnabled = window.localStorage.getItem('workmesh_memory_enabled') !== 'false'
+      }
+    } catch {
+      memoryEnabled = true
+    }
+
     const requestBody = JSON.stringify({
       query: trimmed,
       thread_id: activeThreadId || undefined,
@@ -255,10 +259,11 @@ export function KnowledgeAssistantPage() {
       threshold: 0.4,
       chat_history: chatHistory,
       mode: chatMode,
+      memory_enabled: memoryEnabled,
     })
 
     try {
-      const streamRes = await fetch('/api/v1/rag/chat/stream', {
+      const streamRes = await fetch(apiUrl('/api/v1/rag/chat/stream'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -401,7 +406,7 @@ export function KnowledgeAssistantPage() {
       }
 
       // Fallback to standard JSON endpoint if SSE is unavailable
-      const response = await fetch('/api/v1/rag/chat', {
+      const response = await fetch(apiUrl('/api/v1/rag/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -508,38 +513,16 @@ export function KnowledgeAssistantPage() {
     <AppShell
       currentTab="assistant"
       headerLeftSlot={
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
-            title={isSidebarOpen ? 'Hide Chat History' : 'Open Chat History'}
-            aria-label="Toggle Chat History"
-          >
-            <PanelLeftOpen className="w-4 h-4 text-indigo-600" />
-            <span className="hidden sm:inline">Chats</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setOutboxOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
-            title="Workspace Outbox & Webhook"
-            aria-label="Open Workspace Outbox"
-          >
-            <Mail className="w-4 h-4 text-indigo-600" />
-            <span className="hidden sm:inline">Outbox</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMemoriesOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
-            title="Saved Long-Term Memories"
-            aria-label="Open Saved Memories"
-          >
-            <Brain className="w-4 h-4 text-indigo-600" />
-            <span className="hidden sm:inline">Memories</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
+          title={isSidebarOpen ? 'Hide Chat History' : 'Open Chat History'}
+          aria-label="Toggle Chat History"
+        >
+          <PanelLeftOpen className="w-4 h-4 text-indigo-600" />
+          <span className="hidden sm:inline">Chats</span>
+        </button>
       }
     >
       {/* Main Workspace with Thread Sidebar & Chat Container */}
@@ -727,12 +710,12 @@ export function KnowledgeAssistantPage() {
                     Suggested Questions
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {STARTER_PROMPTS.map((prompt) => (
+                    {STARTER_PROMPTS.map((prompt, idx) => (
                       <button
                         key={prompt}
                         type="button"
                         onClick={() => handleSendQuery(prompt)}
-                        className="px-3 py-2.5 text-xs sm:text-sm text-left hover:bg-indigo-50/70 rounded-xl text-slate-700 hover:text-indigo-900 transition-colors font-medium flex items-center gap-2.5 group cursor-pointer border border-transparent hover:border-indigo-100"
+                        className={`${idx >= 3 ? 'hidden sm:flex' : 'flex'} px-3 py-2.5 text-xs sm:text-sm text-left hover:bg-indigo-50/70 rounded-xl text-slate-700 hover:text-indigo-900 transition-colors font-medium items-center gap-2.5 group cursor-pointer border border-transparent hover:border-indigo-100`}
                       >
                         <FileText className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 shrink-0" />
                         <span className="line-clamp-2">{prompt}</span>
@@ -1094,21 +1077,6 @@ export function KnowledgeAssistantPage() {
 
       {/* Slide-over Source Drawer */}
       <SourceDrawer citation={selectedCitation} onClose={() => setSelectedCitation(null)} />
-
-      {/* Workspace Outbox & Webhook Connector Modal */}
-      <OutboxModal
-        open={outboxOpen}
-        onClose={() => setOutboxOpen(false)}
-        accessToken={accessToken ?? ''}
-        userRole={user?.role}
-      />
-
-      {/* Saved Long-Term Memories Modal */}
-      <MemoriesDrawer
-        open={memoriesOpen}
-        onClose={() => setMemoriesOpen(false)}
-        accessToken={accessToken ?? ''}
-      />
     </AppShell>
   )
 }

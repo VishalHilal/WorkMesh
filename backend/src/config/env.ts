@@ -11,7 +11,9 @@ const envSchema = z.object({
     .default('workmesh_dev_jwt_access_secret_32chars_long!'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
 
-  // Neon Object Storage
+  // Object Storage (auto uses S3 when AWS_ENDPOINT_URL_S3 is set, else local disk)
+  STORAGE_PROVIDER: z.enum(['auto', 'local', 's3']).default('auto'),
+  LOCAL_STORAGE_DIR: z.string().default(''),
   AWS_ACCESS_KEY_ID: z.string().optional(),
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
   AWS_ENDPOINT_URL_S3: z.string().optional(),

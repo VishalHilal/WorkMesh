@@ -113,8 +113,9 @@ describe('Authentication & Protected Routes', () => {
       expect(screen.queryByText(/Manage Employees/)).not.toBeInTheDocument()
     })
 
-    // Test sign out functionality
-    const signOutBtn = screen.getByRole('button', { name: /sign out/i })
+    // Test sign out functionality via bottom sidebar account menu
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }))
+    const signOutBtn = screen.getByRole('menuitem', { name: /sign out/i })
     fireEvent.click(signOutBtn)
 
     await waitFor(() => {

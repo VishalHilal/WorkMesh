@@ -1,6 +1,7 @@
 import { useState, useRef, type FormEvent, type DragEvent, type ChangeEvent } from 'react'
 import { Upload, X } from 'lucide-react'
 import { useAuth } from '../../context'
+import { apiUrl } from '../../lib/api'
 import type { DocumentItem } from './types'
 
 interface DocumentUploadModalProps {
@@ -102,7 +103,7 @@ export function DocumentUploadModal({ isOpen, onClose, onSuccess }: DocumentUplo
         formData.append('title', title.trim())
       }
 
-      const res = await fetch('/api/v1/documents/upload', {
+      const res = await fetch(apiUrl('/api/v1/documents/upload'), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,

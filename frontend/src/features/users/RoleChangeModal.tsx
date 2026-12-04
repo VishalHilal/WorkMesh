@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { UserListItem } from './types'
+import { apiUrl } from '../../lib/api'
 
 interface RoleChangeModalProps {
   user: UserListItem
@@ -35,7 +36,7 @@ export function RoleChangeModal({
     setError(null)
 
     try {
-      const res = await fetch(`/api/v1/users/${user.id}/role`, {
+      const res = await fetch(apiUrl(`/api/v1/users/${user.id}/role`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',

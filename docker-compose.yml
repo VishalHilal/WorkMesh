@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-workmesh_dev_pw}
       POSTGRES_DB: ${POSTGRES_DB:-workmesh}
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - workmesh_pgdata:/var/lib/postgresql/data
     networks:
@@ -32,11 +32,15 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-workmesh_dev_pw}@db:5432/${POSTGRES_DB:-workmesh}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-workmesh-internal-secret-2026-prod-xyz}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      LOCAL_STORAGE_DIR: /app/storage
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
       AWS_REGION: ${AWS_REGION:-us-east-2}
       NEON_STORAGE_BUCKET: ${NEON_STORAGE_BUCKET:-assets}
+    volumes:
+      - workmesh_storage:/app/storage
     ports:
       - "8000:8000"
     networks:
@@ -61,11 +65,15 @@ services:
       AI_SERVICE_URL: http://ai-service:8000
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-workmesh-internal-secret-2026-prod-xyz}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      LOCAL_STORAGE_DIR: /app/storage
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
       AWS_REGION: ${AWS_REGION:-us-east-2}
       NEON_STORAGE_BUCKET: ${NEON_STORAGE_BUCKET:-assets}
+    volumes:
+      - workmesh_storage:/app/storage
     ports:
       - "4000:4000"
     networks:
@@ -87,6 +95,7 @@ services:
 
 volumes:
   workmesh_pgdata:
+  workmesh_storage:
 
 networks:
   workmesh-net:

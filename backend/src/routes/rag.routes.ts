@@ -38,6 +38,7 @@ const ragChatRequestSchema = z.object({
   chat_history: z.array(chatMessageSchema).optional(),
   document_ids: z.array(z.string().min(1)).optional(),
   mode: z.enum(['agent', 'rag']).optional().default('agent'),
+  memory_enabled: z.boolean().optional().default(true),
 })
 
 /**
@@ -283,7 +284,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     return
   }
 
-  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode } = parseResult.data
+  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled } = parseResult.data
 
   let activeThreadId = thread_id
   let historyToSend = chat_history
@@ -380,12 +381,14 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       } | undefined
     }
 
-    const savedMemories = await (prisma.userMemory?.findMany({
-      where: { companyId, userId },
-      orderBy: { updatedAt: 'desc' },
-      take: 15,
-      select: { content: true },
-    }) ?? Promise.resolve([])).catch(() => [])
+    const savedMemories = memory_enabled
+      ? await (prisma.userMemory?.findMany({
+          where: { companyId, userId },
+          orderBy: { updatedAt: 'desc' },
+          take: 15,
+          select: { content: true },
+        }) ?? Promise.resolve([])).catch(() => [])
+      : []
     const userMemories = savedMemories.map((m) => m.content)
 
     if (mode === 'agent') {
@@ -499,7 +502,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     }
 
     // Async best-effort long-term memory extraction scoped to (companyId, userId)
-    if (typeof extractUserMemories === 'function') {
+    if (memory_enabled && typeof extractUserMemories === 'function') {
       void extractUserMemories(query)
         .then(async (extracted) => {
           if (!extracted.length || !prisma.userMemory) return
@@ -610,7 +613,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     return
   }
 
-  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode } = parseResult.data
+  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled } = parseResult.data
   let activeThreadId = thread_id
   let historyToSend = chat_history
 
@@ -643,12 +646,14 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     }
   }
 
-  const savedMemories = await (prisma.userMemory?.findMany({
-    where: { companyId, userId },
-    orderBy: { updatedAt: 'desc' },
-    take: 15,
-    select: { content: true },
-  }) ?? Promise.resolve([])).catch(() => [])
+  const savedMemories = memory_enabled
+    ? await (prisma.userMemory?.findMany({
+        where: { companyId, userId },
+        orderBy: { updatedAt: 'desc' },
+        take: 15,
+        select: { content: true },
+      }) ?? Promise.resolve([])).catch(() => [])
+    : []
   const userMemories = savedMemories.map((m) => m.content)
 
   // Persist user message before streaming so a dropped/aborted stream never loses the turn
@@ -818,7 +823,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           }
         }
 
-        if (typeof extractUserMemories === 'function') {
+        if (memory_enabled && typeof extractUserMemories === 'function') {
           void extractUserMemories(query)
             .then(async (extracted) => {
               if (!extracted.length || !prisma.userMemory) return
