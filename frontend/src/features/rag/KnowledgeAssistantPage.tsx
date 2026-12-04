@@ -243,10 +243,14 @@ export function KnowledgeAssistantPage() {
       content: m.content,
     }))
 
-    const memoryEnabled =
-      typeof window === 'undefined'
-        ? true
-        : window.localStorage.getItem('workmesh_memory_enabled') !== 'false'
+    let memoryEnabled = true
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+        memoryEnabled = window.localStorage.getItem('workmesh_memory_enabled') !== 'false'
+      }
+    } catch {
+      memoryEnabled = true
+    }
 
     const requestBody = JSON.stringify({
       query: trimmed,
