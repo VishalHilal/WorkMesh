@@ -9,6 +9,7 @@ from app.schemas.chat import AgentStep, ChatData, ChatMessage, Citation
 from app.schemas.retrieve import ChunkMatch
 from app.services.guardrails import (
     SAFE_REFUSAL_MESSAGE,
+    StreamingRedactor,
     redact_sensitive_output,
     validate_user_input,
 )
@@ -276,6 +277,15 @@ def stream_rag_pipeline(
         )
         yield ("step", steps[-1])
 
+    yield (
+        "step",
+        {
+            "step": "pgvector_retrieve",
+            "label": "Semantic Retrieval",
+            "status": "running",
+            "detail": "Searching company documents…",
+        },
+    )
     chunks = retrieve_relevant_chunks(
         session=session,
         company_id=company_id,
@@ -328,14 +338,30 @@ def stream_rag_pipeline(
     user_prompt = build_user_prompt(query, chunks)
     effective_system_prompt = SYSTEM_PROMPT + build_memory_system_suffix(user_memories)
 
+    yield (
+        "step",
+        {
+            "step": "gemini_synthesis",
+            "label": "Grounded Synthesis",
+            "status": "running",
+            "detail": f"Writing answer with {settings.gemini_model}…",
+        },
+    )
+
     raw_parts: list[str] = []
+    redactor = StreamingRedactor()
     for text_chunk in stream_gemini_api(
         system_prompt=effective_system_prompt,
         user_prompt=user_prompt,
         chat_history=chat_history,
     ):
         raw_parts.append(text_chunk)
-        yield ("token", {"text": text_chunk})
+        safe_text = redactor.feed(text_chunk)
+        if safe_text:
+            yield ("token", {"text": safe_text})
+    tail_text = redactor.flush()
+    if tail_text:
+        yield ("token", {"text": tail_text})
 
     raw_answer = "".join(raw_parts).strip() or "I was unable to synthesize a response."
     steps.append(

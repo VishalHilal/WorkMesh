@@ -651,6 +651,23 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
   }) ?? Promise.resolve([])).catch(() => [])
   const userMemories = savedMemories.map((m) => m.content)
 
+  // Persist user message before streaming so a dropped/aborted stream never loses the turn
+  if (activeThreadId) {
+    try {
+      await prisma.$transaction([
+        prisma.threadMessage.create({
+          data: { threadId: activeThreadId, role: 'user', content: query },
+        }),
+        prisma.conversationThread.update({
+          where: { id: activeThreadId },
+          data: { updatedAt: new Date() },
+        }),
+      ])
+    } catch (saveErr) {
+      console.warn('Failed to persist user message before stream:', saveErr)
+    }
+  }
+
   const targetUrl =
     mode === 'agent'
       ? `${env.AI_SERVICE_URL}/api/v1/agents/stream`
@@ -686,6 +703,11 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
   }
 
   try {
+    const ac = new AbortController()
+    res.on('close', () => {
+      if (!res.writableEnded) ac.abort()
+    })
+
     const upstream = await fetch(targetUrl, {
       method: 'POST',
       headers: {
@@ -693,6 +715,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
         'X-Internal-Key': env.INTERNAL_API_KEY,
       },
       body: JSON.stringify(payload),
+      signal: ac.signal,
     })
 
     if (!upstream.ok || !upstream.body) {
@@ -778,9 +801,6 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           try {
             await prisma.$transaction([
               prisma.threadMessage.create({
-                data: { threadId: activeThreadId, role: 'user', content: query },
-              }),
-              prisma.threadMessage.create({
                 data: {
                   threadId: activeThreadId,
                   role: 'assistant',
@@ -794,7 +814,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
               }),
             ])
           } catch (saveErr) {
-            console.warn('Failed to persist streamed thread message:', saveErr)
+            console.warn('Failed to persist streamed assistant message:', saveErr)
           }
         }
 
@@ -816,6 +836,10 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
 
         writeSse('done', {
           ...parsed,
+          // AI service sends snake_case; the UI expects the same camelCase as /rag/chat
+          agentHandled: parsed.agent_handled,
+          agentPath: parsed.agent_path,
+          agentSteps: parsed.agent_steps,
           mode,
           thread_id: activeThreadId,
           threadId: activeThreadId,
@@ -825,6 +849,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     }
     res.end()
   } catch (err: unknown) {
+    if (res.destroyed || res.writableEnded) return
     const msg = err instanceof Error ? err.message : 'Streaming connection failed'
     writeSse('error', { message: msg })
     res.end()

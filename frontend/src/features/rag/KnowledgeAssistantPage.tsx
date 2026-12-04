@@ -58,7 +58,7 @@ export function KnowledgeAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<Record<string, 'up' | 'down'>>({})
+  const [feedback, setFeedback] = useState<Record<string, 'up' | 'down' | undefined>>({})
   const [chatMode, setChatMode] = useState<'agent' | 'rag'>('agent')
 
   // Conversation Threads State
@@ -74,6 +74,15 @@ export function KnowledgeAssistantPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const flushRef = useRef<(() => void) | null>(null)
+
+  // Abort any in-flight stream when leaving the page
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  const handleStop = () => {
+    abortRef.current?.abort()
+  }
 
   // Fetch threads for authenticated user
   const fetchThreads = useCallback(async () => {
@@ -103,7 +112,7 @@ export function KnowledgeAssistantPage() {
 
   // Scroll to bottom on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    messagesEndRef.current?.scrollIntoView({ behavior: isLoading ? 'auto' : 'smooth' })
   }, [messages, isLoading])
 
   // Select and load a thread
@@ -227,6 +236,10 @@ export function KnowledgeAssistantPage() {
     setInputValue('')
     setIsLoading(true)
 
+    const controller = new AbortController()
+    abortRef.current = controller
+    let streamingAssistantId: string | null = null
+
     // Build chat history context
     const chatHistory = messages.map((m) => ({
       role: m.role,
@@ -250,11 +263,15 @@ export function KnowledgeAssistantPage() {
           Authorization: `Bearer ${accessToken}`,
         },
         body: requestBody,
+        signal: controller.signal,
       }).catch(() => null)
+
+      if (controller.signal.aborted) return
 
       const contentType = streamRes?.headers?.get?.('content-type') ?? ''
       if (streamRes && streamRes.ok && contentType.includes('text/event-stream') && streamRes.body) {
         const assistantId = `assistant-${crypto.randomUUID()}`
+        streamingAssistantId = assistantId
         setMessages((prev) => [
           ...prev,
           {
@@ -267,6 +284,22 @@ export function KnowledgeAssistantPage() {
           },
         ])
 
+        // Batch tokens: one state update per animation frame instead of per token
+        let pendingTokens = ''
+        let rafId = 0
+        const flushTokens = () => {
+          if (rafId) {
+            cancelAnimationFrame(rafId)
+            rafId = 0
+          }
+          if (!pendingTokens) return
+          const chunk = pendingTokens
+          pendingTokens = ''
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + chunk } : m))
+          )
+        }
+        flushRef.current = flushTokens
         const reader = streamRes.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
@@ -292,31 +325,44 @@ export function KnowledgeAssistantPage() {
             }
             if (dataLines.length === 0) continue
 
-            const payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+            let payload: Record<string, unknown>
+            try {
+              payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+            } catch {
+              continue
+            }
 
             if (eventName === 'step') {
               const stepItem = payload as unknown as NonNullable<ChatMessage['agentSteps']>[number]
               setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId
-                    ? { ...m, agentSteps: [...(m.agentSteps ?? []), stepItem] }
-                    : m
-                )
+                prev.map((m) => {
+                  if (m.id !== assistantId) return m
+                  const steps = m.agentSteps ?? []
+                  // Same step id + label = status update (running -> passed)
+                  const i = steps.findIndex(
+                    (s) => s.step === stepItem.step && s.label === stepItem.label
+                  )
+                  return {
+                    ...m,
+                    agentSteps:
+                      i === -1
+                        ? [...steps, stepItem]
+                        : steps.map((s, idx) => (idx === i ? stepItem : s)),
+                  }
+                })
               )
             } else if (eventName === 'token') {
               const delta = typeof payload.text === 'string' ? payload.text : ''
               if (delta) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId ? { ...m, content: m.content + delta } : m
-                  )
-                )
+                pendingTokens += delta
+                if (!rafId) rafId = requestAnimationFrame(flushTokens)
               }
             } else if (eventName === 'error') {
               throw new Error(
                 typeof payload.message === 'string' ? payload.message : 'Streaming error occurred.'
               )
             } else if (eventName === 'done') {
+              flushTokens()
               const doneData = payload as unknown as RagChatResponse['data']
               setMessages((prev) =>
                 prev.map((m) =>
@@ -348,6 +394,7 @@ export function KnowledgeAssistantPage() {
             }
           }
         }
+        flushTokens()
         return
       }
 
@@ -359,6 +406,7 @@ export function KnowledgeAssistantPage() {
           Authorization: `Bearer ${accessToken}`,
         },
         body: requestBody,
+        signal: controller.signal,
       })
 
       const result = (await response.json()) as RagChatResponse & { error?: { message?: string } }
@@ -393,9 +441,25 @@ export function KnowledgeAssistantPage() {
         fetchThreads()
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'An unexpected error occurred.'
-      setError(message)
+      flushRef.current?.()
+      const aborted = controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
+      if (!aborted) {
+        const message = err instanceof Error ? err.message : 'An unexpected error occurred.'
+        setError(message)
+      }
+      // Drop an assistant bubble that never received any content
+      if (streamingAssistantId) {
+        const emptyId = streamingAssistantId
+        setMessages((prev) =>
+          prev.filter(
+            (m) =>
+              !(m.id === emptyId && !m.content && (aborted ? !(m.agentSteps?.length) : true))
+          )
+        )
+      }
     } finally {
+      flushRef.current = null
+      if (abortRef.current === controller) abortRef.current = null
       setIsLoading(false)
       inputRef.current?.focus()
     }
@@ -408,7 +472,10 @@ export function KnowledgeAssistantPage() {
 
   // Pre-process markdown: replace [Source: chunk-id] with [1](#cite-chunk-id)
   const formatMarkdownWithCitations = (content: string, citations?: Citation[]) => {
-    if (!citations || citations.length === 0) return content
+    if (!citations || citations.length === 0) {
+      // Hide raw [Source: ...] markers (including a half-streamed one) until citations arrive
+      return content.replace(/\[Source:[^\]]*\]?/g, '')
+    }
     const idToNum = new Map(citations.map((c, i) => [c.chunk_id, i + 1]))
 
     return content.replace(/\[Source:\s*([^\]]+)\]/g, (_, ids) => {
@@ -430,6 +497,9 @@ export function KnowledgeAssistantPage() {
   )
 
   const activeThread = threads.find((t) => t.id === activeThreadId)
+
+  // Generic "thinking" bubble only until the streamed assistant message exists
+  const showThinking = isLoading && messages[messages.length - 1]?.role !== 'assistant'
 
   return (
     <AppShell
@@ -586,7 +656,7 @@ export function KnowledgeAssistantPage() {
                       </div>
 
                       {/* Thread Hover Actions */}
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -596,6 +666,7 @@ export function KnowledgeAssistantPage() {
                           }}
                           className="p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-white transition-colors"
                           title="Rename chat"
+                          aria-label="Rename chat"
                         >
                           <Edit3 className="w-3 h-3" />
                         </button>
@@ -604,6 +675,7 @@ export function KnowledgeAssistantPage() {
                           onClick={(e) => handleDeleteThread(thread.id, e)}
                           className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-white transition-colors"
                           title="Delete chat"
+                          aria-label="Delete chat"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -627,6 +699,8 @@ export function KnowledgeAssistantPage() {
           <div
             role="region"
             aria-label="Conversation messages"
+            aria-live="polite"
+            aria-busy={isLoading}
             className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-2xs overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-5"
           >
             {/* Empty Welcome State (ChatGPT-style clean centered layout) */}
@@ -667,7 +741,7 @@ export function KnowledgeAssistantPage() {
             )}
 
             {/* Conversation Messages */}
-            {messages.map((message) => (
+            {messages.map((message, msgIdx) => (
               <div
                 key={message.id}
                 className={`flex flex-col ${message.role === 'user' ? 'items-end' : 'items-start'}`}
@@ -736,11 +810,17 @@ export function KnowledgeAssistantPage() {
 
                     {/* Collapsible Agent Execution Steps Timeline */}
                     {message.agentSteps && message.agentSteps.length > 0 && (
-                      <AgentStepsTimeline steps={message.agentSteps} />
+                      <AgentStepsTimeline
+                        steps={message.agentSteps}
+                        live={isLoading && msgIdx === messages.length - 1}
+                      />
                     )}
 
                     {/* Markdown Formatted Answer Body */}
                     <div className="prose prose-xs sm:prose-sm max-w-none text-slate-800 leading-relaxed font-normal">
+                      {isLoading && msgIdx === messages.length - 1 && !message.content && (
+                        <p className="text-xs text-slate-400">Working on it…</p>
+                      )}
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={{
@@ -752,7 +832,7 @@ export function KnowledgeAssistantPage() {
                                 <button
                                   type="button"
                                   onClick={() => citation && setSelectedCitation(citation)}
-                                  className="inline-flex items-center justify-center min-w-[18px] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded transition-colors cursor-pointer align-baseline"
+                                  className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 mx-0.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded transition-colors cursor-pointer align-baseline"
                                   title={citation ? `Source from document ${citation.document_id}` : 'Source citation'}
                                 >
                                   {children}
@@ -855,7 +935,7 @@ export function KnowledgeAssistantPage() {
                           onClick={() =>
                             setFeedback((prev) => ({
                               ...prev,
-                              [message.id]: prev[message.id] === 'up' ? undefined! : 'up',
+                              [message.id]: prev[message.id] === 'up' ? undefined : 'up',
                             }))
                           }
                           className={`p-1 rounded hover:bg-slate-200/60 transition-colors cursor-pointer ${
@@ -872,7 +952,7 @@ export function KnowledgeAssistantPage() {
                           onClick={() =>
                             setFeedback((prev) => ({
                               ...prev,
-                              [message.id]: prev[message.id] === 'down' ? undefined! : 'down',
+                              [message.id]: prev[message.id] === 'down' ? undefined : 'down',
                             }))
                           }
                           className={`p-1 rounded hover:bg-slate-200/60 transition-colors cursor-pointer ${
@@ -892,7 +972,7 @@ export function KnowledgeAssistantPage() {
             ))}
 
             {/* In-Flight Thinking Indicator */}
-            {isLoading && (
+            {showThinking && (
               <div className="flex flex-col items-start">
                 <div className="max-w-md bg-slate-50 border border-slate-200 rounded-2xl rounded-tl-xs p-4 flex items-center gap-3 shadow-2xs">
                   <div className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center">
@@ -977,14 +1057,26 @@ export function KnowledgeAssistantPage() {
                 disabled={isLoading}
                 className="flex-1 min-w-0 px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-transparent border-0 focus:outline-none text-slate-900 placeholder:text-slate-400 disabled:opacity-50"
               />
-              <button
-                type="submit"
-                disabled={!inputValue.trim() || isLoading}
-                className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 disabled:hover:bg-indigo-600 transition-colors shadow-2xs cursor-pointer shrink-0"
-                aria-label="Send message"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              {isLoading ? (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-900 text-white transition-colors shadow-2xs cursor-pointer shrink-0"
+                  aria-label="Stop generating"
+                  title="Stop generating"
+                >
+                  <span className="w-3 h-3 rounded-xs bg-white" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!inputValue.trim()}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 disabled:hover:bg-indigo-600 transition-colors shadow-2xs cursor-pointer shrink-0"
+                  aria-label="Send message"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              )}
             </div>
             <div className="hidden sm:flex px-3 pt-1.5 pb-0.5 items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1">
