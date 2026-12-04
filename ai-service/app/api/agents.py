@@ -23,6 +23,7 @@ from app.schemas.agent import AgentRunData, AgentRunRequest, AgentRunResponse
 from app.schemas.chat import ChatMessage
 from app.services.guardrails import (
     SAFE_REFUSAL_MESSAGE,
+    StreamingRedactor,
     redact_sensitive_output,
     validate_user_input,
 )
@@ -147,6 +148,15 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
             "agent_path": [],
             "agent_steps": [],
         }
+        yield _sse(
+            "step",
+            {
+                "step": "supervisor",
+                "label": "Supervisor Router",
+                "status": "running",
+                "detail": "Deciding which agent should handle this request…",
+            },
+        )
         sup_out = supervisor_node(sup_state)
         sup_steps = sup_out.get("agent_steps") or []
         for s in sup_steps:
@@ -193,7 +203,8 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
                     if ev == "step":
                         if data.get("step") in ("guardrail", "long_term_memory"):
                             continue
-                        steps.append(data)
+                        if data.get("status") != "running":
+                            steps.append(data)
                         yield _sse("step", data)
                     elif ev == "token":
                         yield _sse("token", data)
@@ -224,18 +235,33 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
             _EMAIL_INTENT_RE.search(payload.query) or _ARTIFACT_INTENT_RE.search(payload.query)
         )
         if not is_structured:
+            yield _sse(
+                "step",
+                {
+                    "step": "office_agent",
+                    "label": "Office Agent",
+                    "status": "running",
+                    "detail": "Drafting your office document…",
+                },
+            )
             effective_prompt = OFFICE_AGENT_SYSTEM_PROMPT + build_memory_system_suffix(
                 payload.user_memories
             )
             history = [ChatMessage(role=m.role, content=m.content) for m in payload.chat_history]
             raw_parts: list[str] = []
+            redactor = StreamingRedactor()
             for chunk in stream_gemini_api(
                 system_prompt=effective_prompt,
                 user_prompt=f"Office Task Request: {payload.query}",
                 chat_history=history,
             ):
                 raw_parts.append(chunk)
-                yield _sse("token", {"text": chunk})
+                safe_chunk = redactor.feed(chunk)
+                if safe_chunk:
+                    yield _sse("token", {"text": safe_chunk})
+            tail_chunk = redactor.flush()
+            if tail_chunk:
+                yield _sse("token", {"text": tail_chunk})
 
             answer, _ = redact_sensitive_output("".join(raw_parts).strip())
             office_step = {

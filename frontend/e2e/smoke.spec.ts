@@ -139,7 +139,7 @@ async function setupApiMocks(page: Page) {
 async function loginAsEmployee(page: Page) {
   await page.goto('/login')
   await page.getByLabel(/Email address/i).fill('employee.dev@workmesh.test')
-  await page.getByLabel(/Password/i).fill('WorkMesh@2026!')
+  await page.getByLabel(/^Password$/i).fill('WorkMesh@2026!')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 }

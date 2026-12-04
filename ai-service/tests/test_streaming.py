@@ -34,8 +34,11 @@ def test_stream_rag_pipeline_emits_steps_tokens_and_done() -> None:
 
     event_names = [ev for ev, _ in events]
     assert "step" in event_names
-    assert event_names.count("token") == 3
+    assert event_names.count("token") >= 1
     assert event_names[-1] == "done"
+
+    streamed_text = "".join(data["text"] for ev, data in events if ev == "token")
+    assert streamed_text == "Employees receive 20 days of leave."
 
     done_payload = events[-1][1]
     assert done_payload["grounded"] is True

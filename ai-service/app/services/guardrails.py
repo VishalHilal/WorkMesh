@@ -101,3 +101,66 @@ def redact_sensitive_output(text: str) -> tuple[str, list[str]]:
             triggered.append(rule_name)
 
     return redacted, triggered
+
+
+class StreamingRedactor:
+    """Redact secrets/PII in a token stream without leaking partial matches.
+
+    Text is held back in a small trailing window and only released once it can no
+    longer be part of a pattern that is still being written. Released text is
+    redacted with the same rules as ``redact_sensitive_output``.
+    """
+
+    HOLD = 32  # longer than the longest fixed-width pattern (card number = 19 chars)
+    MAX_TOKEN = 64  # give up waiting for whitespace in very long unbroken runs
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self.triggered: list[str] = []
+
+    def _redact(self, text: str) -> str:
+        redacted, rules = redact_sensitive_output(text)
+        for rule in rules:
+            if rule not in self.triggered:
+                self.triggered.append(rule)
+        return redacted
+
+    def _safe_cut(self, cut: int) -> int:
+        spans = [
+            (m.start(), m.end())
+            for _, pattern, _ in _REDACTION_RULES
+            for m in pattern.finditer(self._buf)
+        ]
+        for _ in range(8):
+            before = cut
+            # Never cut through a match (including a half-written one at the buffer end)
+            for start, end in spans:
+                if start < cut < end:
+                    cut = start
+            # Prefer cutting right after whitespace so a word is never split
+            floor = max(0, cut - self.MAX_TOKEN)
+            probe = cut
+            while probe > floor and not self._buf[probe - 1].isspace():
+                probe -= 1
+            if probe > floor:
+                cut = probe
+            if cut == before or cut <= 0:
+                break
+        return cut
+
+    def feed(self, chunk: str) -> str:
+        """Add a chunk; return the text that is now safe to show."""
+        self._buf += chunk
+        cut = len(self._buf) - self.HOLD
+        if cut <= 0:
+            return ""
+        cut = self._safe_cut(cut)
+        if cut <= 0:
+            return ""
+        head, self._buf = self._buf[:cut], self._buf[cut:]
+        return self._redact(head)
+
+    def flush(self) -> str:
+        """Release whatever is still held back at the end of the stream."""
+        tail, self._buf = self._buf, ""
+        return self._redact(tail) if tail else ""
