@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/db.js'
+import { env } from '../config/env.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { sendRagChat, RagServiceError } from '../services/rag.service.js'
 import { runSupervisorAgent, extractUserMemories, AgentServiceError } from '../services/agent.service.js'
@@ -433,7 +434,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         query,
         answer: agentResult.answer,
         citations: agentResult.citations || [],
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         grounded: (agentResult.citations && agentResult.citations.length > 0) || false,
         agentHandled: agentResult.agent_handled,
         agentPath: agentResult.agent_path,
@@ -585,6 +586,248 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       },
       meta: { timestamp: new Date().toISOString() },
     })
+  }
+})
+
+/**
+ * POST /api/v1/rag/chat/stream
+ * Stream agent steps and LLM tokens over Server-Sent Events (SSE).
+ */
+ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
+  const companyId = getAuthenticatedCompanyId(req)
+  const userId = req.user!.userId
+
+  const parseResult = ragChatRequestSchema.safeParse(req.body)
+  if (!parseResult.success) {
+    res.status(400).json({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid RAG chat request payload.',
+        details: parseResult.error.flatten().fieldErrors,
+      },
+      meta: { timestamp: new Date().toISOString() },
+    })
+    return
+  }
+
+  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode } = parseResult.data
+  let activeThreadId = thread_id
+  let historyToSend = chat_history
+
+  if (activeThreadId) {
+    const thread = await prisma.conversationThread.findFirst({
+      where: { id: activeThreadId, companyId, userId },
+      include: { messages: { orderBy: { createdAt: 'desc' }, take: 10 } },
+    })
+    if (!thread) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: 'Conversation thread not found.' },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+    if (!historyToSend && thread.messages.length > 0) {
+      historyToSend = thread.messages
+        .reverse()
+        .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+    }
+  } else {
+    try {
+      const autoTitle = query.length > 35 ? `${query.slice(0, 35).trim()}…` : query.trim()
+      const newThread = await prisma.conversationThread.create({
+        data: { companyId, userId, title: autoTitle || 'New Conversation' },
+      })
+      activeThreadId = newThread.id
+    } catch (createErr) {
+      console.warn('Failed to auto-create conversation thread:', createErr)
+    }
+  }
+
+  const savedMemories = await (prisma.userMemory?.findMany({
+    where: { companyId, userId },
+    orderBy: { updatedAt: 'desc' },
+    take: 15,
+    select: { content: true },
+  }) ?? Promise.resolve([])).catch(() => [])
+  const userMemories = savedMemories.map((m) => m.content)
+
+  const targetUrl =
+    mode === 'agent'
+      ? `${env.AI_SERVICE_URL}/api/v1/agents/stream`
+      : `${env.AI_SERVICE_URL}/api/v1/chat/stream`
+
+  const payload =
+    mode === 'agent'
+      ? {
+          company_id: companyId,
+          query,
+          chat_history: historyToSend,
+          document_ids,
+          user_memories: userMemories,
+        }
+      : {
+          company_id: companyId,
+          query,
+          top_k,
+          threshold,
+          chat_history: historyToSend,
+          document_ids,
+          user_memories: userMemories,
+        }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  res.flushHeaders()
+
+  const writeSse = (event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Key': env.INTERNAL_API_KEY,
+      },
+      body: JSON.stringify(payload),
+    })
+
+    if (!upstream.ok || !upstream.body) {
+      writeSse('error', { message: `AI service stream returned HTTP ${upstream.status}` })
+      res.end()
+      return
+    }
+
+    const reader = upstream.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() ?? ''
+
+      for (const block of blocks) {
+        if (!block.trim()) continue
+        let eventName = 'message'
+        const dataLines: string[] = []
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim()
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim())
+          }
+        }
+        if (dataLines.length === 0) continue
+
+        let parsed: Record<string, unknown>
+        try {
+          parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+        } catch {
+          continue
+        }
+
+        if (eventName !== 'done') {
+          writeSse(eventName, parsed)
+          continue
+        }
+
+        const draftObj = parsed.draft_payload as
+          | { to: string; subject: string; body: string; cc?: string[] }
+          | null
+          | undefined
+        const approvalToken = typeof parsed.approval_token === 'string' ? parsed.approval_token : null
+
+        let persistedDraft:
+          | { approval_token: string; to: string; subject: string; body: string; cc: string[] }
+          | undefined
+        if (draftObj && approvalToken) {
+          await prisma.emailDraft
+            .create({
+              data: {
+                companyId,
+                userId,
+                approvalToken,
+                to: draftObj.to,
+                subject: draftObj.subject,
+                body: draftObj.body,
+                cc: draftObj.cc ?? [],
+                status: 'PENDING',
+              },
+            })
+            .catch(() => {})
+          persistedDraft = {
+            approval_token: approvalToken,
+            to: draftObj.to,
+            subject: draftObj.subject,
+            body: draftObj.body,
+            cc: draftObj.cc ?? [],
+          }
+        }
+
+        const finalAnswer = typeof parsed.answer === 'string' ? parsed.answer : ''
+        const citations = Array.isArray(parsed.citations) ? parsed.citations : []
+
+        if (activeThreadId) {
+          try {
+            await prisma.$transaction([
+              prisma.threadMessage.create({
+                data: { threadId: activeThreadId, role: 'user', content: query },
+              }),
+              prisma.threadMessage.create({
+                data: {
+                  threadId: activeThreadId,
+                  role: 'assistant',
+                  content: finalAnswer,
+                  citations: (citations as unknown as Prisma.InputJsonValue) ?? Prisma.JsonNull,
+                },
+              }),
+              prisma.conversationThread.update({
+                where: { id: activeThreadId },
+                data: { updatedAt: new Date() },
+              }),
+            ])
+          } catch (saveErr) {
+            console.warn('Failed to persist streamed thread message:', saveErr)
+          }
+        }
+
+        if (typeof extractUserMemories === 'function') {
+          void extractUserMemories(query)
+            .then(async (extracted) => {
+              if (!extracted.length || !prisma.userMemory) return
+              const existingSet = new Set(userMemories.map((m) => m.toLowerCase()))
+              for (const item of extracted) {
+                if (existingSet.has(item.content.toLowerCase())) continue
+                await prisma.userMemory.create({
+                  data: { companyId, userId, category: item.category, content: item.content },
+                })
+                existingSet.add(item.content.toLowerCase())
+              }
+            })
+            .catch(() => {})
+        }
+
+        writeSse('done', {
+          ...parsed,
+          mode,
+          thread_id: activeThreadId,
+          threadId: activeThreadId,
+          ...(persistedDraft ? { draft_payload: persistedDraft } : {}),
+        })
+      }
+    }
+    res.end()
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Streaming connection failed'
+    writeSse('error', { message: msg })
+    res.end()
   }
 })
 

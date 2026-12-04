@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Iterator
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -10,7 +12,7 @@ from app.services.guardrails import (
     redact_sensitive_output,
     validate_user_input,
 )
-from app.services.llm import call_gemini_api
+from app.services.llm import call_gemini_api, stream_gemini_api
 from app.services.memory import build_memory_system_suffix
 from app.services.retriever import retrieve_relevant_chunks
 
@@ -216,4 +218,166 @@ def run_rag_pipeline(
         model=settings.gemini_model,
         grounded=True,
         agent_steps=agent_steps,
+    )
+
+
+def stream_rag_pipeline(
+    session: Session,
+    company_id: str,
+    query: str,
+    chat_history: list[ChatMessage] | None = None,
+    top_k: int = 5,
+    threshold: float = 0.3,
+    document_ids: list[str] | None = None,
+    user_memories: list[str] | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield SSE events ('step', 'token', 'done') for live RAG streaming."""
+    guard = validate_user_input(query)
+    if not guard.allowed:
+        blocked_step = {
+            "step": "guardrail",
+            "label": "Input Guardrail",
+            "status": "blocked",
+            "detail": f"Blocked by rule: {guard.rule}",
+        }
+        yield ("step", blocked_step)
+        yield ("token", {"text": SAFE_REFUSAL_MESSAGE})
+        yield (
+            "done",
+            {
+                "query": query,
+                "answer": SAFE_REFUSAL_MESSAGE,
+                "citations": [],
+                "model": settings.gemini_model,
+                "grounded": False,
+                "agent_steps": [blocked_step],
+            },
+        )
+        return
+
+    steps: list[dict[str, Any]] = [
+        {
+            "step": "guardrail",
+            "label": "Input Guardrail",
+            "status": "passed",
+            "detail": "Query validated (no prompt injection detected)",
+        }
+    ]
+    yield ("step", steps[-1])
+
+    if user_memories:
+        steps.append(
+            {
+                "step": "long_term_memory",
+                "label": "Long-Term Memory",
+                "status": "passed",
+                "detail": f"Loaded {len(user_memories)} saved user preference(s)",
+            }
+        )
+        yield ("step", steps[-1])
+
+    chunks = retrieve_relevant_chunks(
+        session=session,
+        company_id=company_id,
+        query=query,
+        top_k=top_k,
+        threshold=threshold,
+        document_ids=document_ids,
+    )
+
+    if not chunks:
+        empty_msg = (
+            "I could not find any relevant information in your company's uploaded documents "
+            "to answer this question. Please ensure the relevant policy or documentation has "
+            "been uploaded to the Document Hub."
+        )
+        steps.append(
+            {
+                "step": "pgvector_retrieve",
+                "label": "Semantic Retrieval",
+                "status": "empty",
+                "detail": "No document chunks met the similarity threshold",
+            }
+        )
+        yield ("step", steps[-1])
+        yield ("token", {"text": empty_msg})
+        yield (
+            "done",
+            {
+                "query": query,
+                "answer": empty_msg,
+                "citations": [],
+                "model": settings.gemini_model,
+                "grounded": False,
+                "agent_steps": steps,
+            },
+        )
+        return
+
+    top_score = max(c.similarity_score for c in chunks)
+    steps.append(
+        {
+            "step": "pgvector_retrieve",
+            "label": "Semantic Retrieval",
+            "status": "passed",
+            "detail": f"Retrieved {len(chunks)} matching chunks (top score: {top_score:.2f})",
+        }
+    )
+    yield ("step", steps[-1])
+
+    user_prompt = build_user_prompt(query, chunks)
+    effective_system_prompt = SYSTEM_PROMPT + build_memory_system_suffix(user_memories)
+
+    raw_parts: list[str] = []
+    for text_chunk in stream_gemini_api(
+        system_prompt=effective_system_prompt,
+        user_prompt=user_prompt,
+        chat_history=chat_history,
+    ):
+        raw_parts.append(text_chunk)
+        yield ("token", {"text": text_chunk})
+
+    raw_answer = "".join(raw_parts).strip() or "I was unable to synthesize a response."
+    steps.append(
+        {
+            "step": "gemini_synthesis",
+            "label": "Grounded Synthesis",
+            "status": "passed",
+            "detail": f"Synthesized cited response with {settings.gemini_model}",
+        }
+    )
+    yield ("step", steps[-1])
+
+    answer, redacted_rules = redact_sensitive_output(raw_answer)
+    if redacted_rules:
+        steps.append(
+            {
+                "step": "output_guardrail",
+                "label": "PII & Secret Guardrail",
+                "status": "redacted",
+                "detail": f"Redacted sensitive patterns: {', '.join(redacted_rules)}",
+            }
+        )
+    else:
+        steps.append(
+            {
+                "step": "output_guardrail",
+                "label": "PII & Secret Guardrail",
+                "status": "passed",
+                "detail": "No sensitive secrets or PII detected",
+            }
+        )
+    yield ("step", steps[-1])
+
+    citations = [c.model_dump() for c in build_citations(chunks, answer)]
+    yield (
+        "done",
+        {
+            "query": query,
+            "answer": answer,
+            "citations": citations,
+            "model": settings.gemini_model,
+            "grounded": True,
+            "agent_steps": steps,
+        },
     )

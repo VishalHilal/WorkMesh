@@ -233,21 +233,132 @@ export function KnowledgeAssistantPage() {
       content: m.content,
     }))
 
+    const requestBody = JSON.stringify({
+      query: trimmed,
+      thread_id: activeThreadId || undefined,
+      top_k: 5,
+      threshold: 0.4,
+      chat_history: chatHistory,
+      mode: chatMode,
+    })
+
     try {
+      const streamRes = await fetch('/api/v1/rag/chat/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: requestBody,
+      }).catch(() => null)
+
+      const contentType = streamRes?.headers?.get?.('content-type') ?? ''
+      if (streamRes && streamRes.ok && contentType.includes('text/event-stream') && streamRes.body) {
+        const assistantId = `assistant-${crypto.randomUUID()}`
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: 'assistant',
+            content: '',
+            agentSteps: [],
+            timestamp: new Date().toISOString(),
+            mode: chatMode,
+          },
+        ])
+
+        const reader = streamRes.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+
+          buffer += decoder.decode(value, { stream: true })
+          const blocks = buffer.split('\n\n')
+          buffer = blocks.pop() ?? ''
+
+          for (const block of blocks) {
+            if (!block.trim()) continue
+            let eventName = 'message'
+            const dataLines: string[] = []
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim()
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim())
+              }
+            }
+            if (dataLines.length === 0) continue
+
+            const payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+
+            if (eventName === 'step') {
+              const stepItem = payload as unknown as NonNullable<ChatMessage['agentSteps']>[number]
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, agentSteps: [...(m.agentSteps ?? []), stepItem] }
+                    : m
+                )
+              )
+            } else if (eventName === 'token') {
+              const delta = typeof payload.text === 'string' ? payload.text : ''
+              if (delta) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, content: m.content + delta } : m
+                  )
+                )
+              }
+            } else if (eventName === 'error') {
+              throw new Error(
+                typeof payload.message === 'string' ? payload.message : 'Streaming error occurred.'
+              )
+            } else if (eventName === 'done') {
+              const doneData = payload as unknown as RagChatResponse['data']
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        content: doneData.answer ?? m.content,
+                        citations: doneData.citations ?? [],
+                        model: doneData.model,
+                        grounded: doneData.grounded,
+                        agentHandled: doneData.agentHandled,
+                        agentPath: doneData.agentPath,
+                        agentSteps: doneData.agentSteps ?? m.agentSteps,
+                        iterations: doneData.iterations,
+                        mode: doneData.mode || chatMode,
+                        ...(doneData.draft_payload ? { draft_payload: doneData.draft_payload } : {}),
+                        ...(doneData.artifact_payload
+                          ? { artifact_payload: doneData.artifact_payload }
+                          : {}),
+                      }
+                    : m
+                )
+              )
+
+              if (doneData.thread_id && doneData.thread_id !== activeThreadId) {
+                setActiveThreadId(doneData.thread_id)
+                fetchThreads()
+              }
+            }
+          }
+        }
+        return
+      }
+
+      // Fallback to standard JSON endpoint if SSE is unavailable
       const response = await fetch('/api/v1/rag/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({
-          query: trimmed,
-          thread_id: activeThreadId || undefined,
-          top_k: 5,
-          threshold: 0.4,
-          chat_history: chatHistory,
-          mode: chatMode,
-        }),
+        body: requestBody,
       })
 
       const result = (await response.json()) as RagChatResponse & { error?: { message?: string } }

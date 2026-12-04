@@ -1,5 +1,7 @@
+import json
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -151,3 +153,70 @@ def call_gemini_api(
         chat_history=chat_history,
     )
     return str(result["text"])
+
+
+def stream_gemini_api(
+    system_prompt: str,
+    user_prompt: str,
+    chat_history: list[ChatMessage] | None = None,
+) -> Iterator[str]:
+    """Stream text chunks from Google Gemini's SSE generateContent endpoint."""
+    if not settings.gemini_api_key:
+        logger.warning("GEMINI_API_KEY is not configured in settings")
+        yield FALLBACK_UNAVAILABLE_MSG
+        return
+
+    url = (
+        f"{settings.gemini_api_base_url}/models/"
+        f"{settings.gemini_model}:streamGenerateContent?alt=sse&key={settings.gemini_api_key}"
+    )
+
+    contents: list[dict[str, Any]] = []
+    if chat_history:
+        for msg in chat_history:
+            role = "model" if msg.role == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": msg.content}]})
+    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048},
+    }
+
+    try:
+        with (
+            httpx.Client(timeout=45.0) as client,
+            client.stream("POST", url, json=payload) as response,
+        ):
+            if response.status_code != 200:
+                logger.error("Gemini stream returned status %d", response.status_code)
+                yield (
+                    f"Unable to generate response from Gemini API ({response.status_code}). "
+                    "Please verify the model configuration."
+                )
+                return
+
+            for line in response.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                raw_json = line[5:].strip()
+                if not raw_json or raw_json == "[DONE]":
+                    continue
+                try:
+                    chunk = json.loads(raw_json)
+                except json.JSONDecodeError:
+                    continue
+                candidates = chunk.get("candidates") or []
+                if not candidates:
+                    continue
+                parts = candidates[0].get("content", {}).get("parts") or []
+                for part in parts:
+                    text = part.get("text")
+                    if text:
+                        yield str(text)
+    except httpx.TimeoutException:
+        yield "Request to Gemini API timed out. Please try again."
+    except Exception as exc:
+        logger.exception("Unexpected error streaming Gemini API")
+        yield f"Error communicating with Gemini model: {exc}"
