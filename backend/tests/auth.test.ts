@@ -171,8 +171,8 @@ describe('POST /api/v1/auth/login', () => {
       .post('/api/v1/auth/login')
       .send({ email: 'nonexistent@example.com', password: 'anyPassword123' })
 
-    // In environments with or without DB, it should either be 401 (DB checked) or 500 (DB down)
-    expect([401, 500]).toContain(res.status)
+    // In environments with or without DB, it should either be 401 (DB checked) or 503/500 (DB down)
+    expect([401, 500, 503]).toContain(res.status)
     if (res.status === 401) {
       expect(res.body.error.code).toBe('INVALID_CREDENTIALS')
     }

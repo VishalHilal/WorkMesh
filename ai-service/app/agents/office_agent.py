@@ -5,12 +5,16 @@ import logging
 import re
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.agents.state import AgentState
+from app.core.database import get_engine
 from app.mcp.artifact_tools import ArtifactFormat, ArtifactGenerateInput
 from app.schemas.chat import ChatMessage
 from app.services.artifact_generator import generate_artifact
 from app.services.llm import call_gemini_api
 from app.services.memory import build_memory_system_suffix
+from app.services.retriever import retrieve_relevant_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +120,7 @@ def generate_email_draft_payload(
     }
 
 
-ARTIFACT_JSON_PROMPT = """You are WorkMesh Office Agent generating a structured file artifact (CSV, XLSX, or PDF).
+ARTIFACT_JSON_PROMPT = """You are WorkMesh Office Agent generating a structured, data-rich file artifact (CSV, XLSX, or PDF).
 Return ONLY a valid JSON object (no surrounding markdown or prose) with these exact keys:
 {
   "title": "Short descriptive file title",
@@ -125,9 +129,13 @@ Return ONLY a valid JSON object (no surrounding markdown or prose) with these ex
   "rows": [
     ["Value 1", "Value 2", "Value 3"]
   ],
-  "body_markdown": "Summary or narrative content (required if format is pdf)"
+  "body_markdown": "Detailed Markdown content (headings, bullet points, concrete facts) — required when format is pdf"
 }
-Allowed format values: "csv", "xlsx", "pdf". Pick "xlsx" if the user mentions Excel or spreadsheet, "pdf" if they mention PDF, otherwise "csv".
+Rules:
+- Allowed format values: "csv", "xlsx", "pdf". Pick "xlsx" if the user mentions Excel or spreadsheet, "pdf" if they mention PDF, otherwise "csv".
+- Ground every fact, policy rule, metric, or item in the provided Company Document Context and Conversation History when available.
+- When format is "pdf", "body_markdown" MUST be comprehensive and well-structured with all key details.
+- When format is "csv" or "xlsx", "headers" and "rows" MUST contain concrete, structured rows (never empty arrays or generic placeholders).
 """
 
 
@@ -140,13 +148,60 @@ def _detect_requested_format(instruction: str) -> ArtifactFormat:
     return "csv"
 
 
-def generate_artifact_payload(instruction: str) -> dict[str, Any]:
-    """Generate a structured file artifact via Gemini + MCP artifact generator."""
+def _fetch_artifact_context(
+    company_id: str,
+    query: str,
+    document_ids: list[str] | None = None,
+) -> str:
+    """Retrieve tenant-scoped company document chunks to ground generated artifacts."""
+    if not company_id.strip():
+        return ""
+    try:
+        engine = get_engine()
+        with Session(engine) as session:
+            chunks = retrieve_relevant_chunks(
+                session=session,
+                company_id=company_id,
+                query=query,
+                top_k=6,
+                threshold=0.25,
+                document_ids=document_ids,
+            )
+        if not chunks:
+            return ""
+        return "\n\n".join(
+            f"[Document {c.document_id} | Chunk #{c.chunk_index + 1}]\n{c.content.strip()}"
+            for c in chunks
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Artifact context retrieval skipped: %s", exc)
+        return ""
+
+
+def generate_artifact_payload(
+    instruction: str,
+    company_id: str = "",
+    chat_history: list[ChatMessage] | None = None,
+    document_ids: list[str] | None = None,
+    user_memories: list[str] | None = None,
+) -> dict[str, Any]:
+    """Generate a structured, RAG-grounded file artifact via Gemini + MCP artifact generator."""
     requested_fmt = _detect_requested_format(instruction)
+    doc_context = _fetch_artifact_context(
+        company_id=company_id,
+        query=instruction,
+        document_ids=document_ids,
+    )
+
+    user_prompt = f"Artifact Request: {instruction}"
+    if doc_context:
+        user_prompt += f"\n\nCompany Document Context:\n{doc_context}"
+
+    effective_prompt = ARTIFACT_JSON_PROMPT + build_memory_system_suffix(user_memories)
     raw_output = call_gemini_api(
-        system_prompt=ARTIFACT_JSON_PROMPT,
-        user_prompt=f"Artifact Request: {instruction}",
-        chat_history=[],
+        system_prompt=effective_prompt,
+        user_prompt=user_prompt,
+        chat_history=chat_history or [],
     )
     candidate = raw_output.strip()
     block_match = _JSON_BLOCK_RE.search(candidate)
@@ -220,7 +275,13 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 "> ⚠️ **WorkMesh Safe Execution Notice**: This draft is awaiting your explicit approval before sending."
             )
         elif is_artifact:
-            artifact_payload = generate_artifact_payload(instruction=query)
+            artifact_payload = generate_artifact_payload(
+                instruction=query,
+                company_id=state.get("company_id", ""),
+                chat_history=chat_history,
+                document_ids=state.get("document_ids"),
+                user_memories=state.get("user_memories"),
+            )
             draft = (
                 f"I have generated your **{artifact_payload['format'].upper()}** file "
                 f"(`{artifact_payload['file_name']}`). Use the download card below to save it."
