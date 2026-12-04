@@ -29,7 +29,8 @@ import {
   Mail,
   Brain,
 } from 'lucide-react'
-import { useAuth } from '../../context'
+import { useAuth, useToast } from '../../context'
+import { toUserFriendlyError } from '../../lib/errors'
 import { AppShell } from '../../components/AppShell'
 import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
@@ -48,6 +49,7 @@ const STARTER_PROMPTS = [
 
 export function KnowledgeAssistantPage() {
   const { user, accessToken } = useAuth()
+  const { showToast } = useToast()
   const location = useLocation()
   const initialPromptFromNav = (location.state as { initialPrompt?: string } | null)?.initialPrompt ?? ''
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -444,8 +446,9 @@ export function KnowledgeAssistantPage() {
       flushRef.current?.()
       const aborted = controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
       if (!aborted) {
-        const message = err instanceof Error ? err.message : 'An unexpected error occurred.'
+        const message = toUserFriendlyError(err, 'An unexpected error occurred.')
         setError(message)
+        showToast(message, 'error')
       }
       // Drop an assistant bubble that never received any content
       if (streamingAssistantId) {

@@ -124,17 +124,28 @@ def _render_xlsx_bytes(headers: list[str], rows: list[list[str]]) -> bytes:
 
 def generate_artifact(spec: ArtifactGenerateInput) -> ArtifactPayload:
     """Render CSV, XLSX, or PDF bytes and wrap in a base64 ArtifactPayload."""
+    headers = list(spec.headers)
+    rows = list(spec.rows)
+
+    if spec.format in ("csv", "xlsx") and not rows and spec.body_markdown.strip():
+        headers = headers or ["Item", "Details"]
+        rows = [
+            [str(idx), line.strip().lstrip("-*# ").strip()]
+            for idx, line in enumerate(spec.body_markdown.splitlines(), start=1)
+            if line.strip()
+        ]
+
     if spec.format == "csv":
-        raw_bytes = _render_csv_bytes(spec.headers, spec.rows)
+        raw_bytes = _render_csv_bytes(headers, rows)
     elif spec.format == "xlsx":
-        raw_bytes = _render_xlsx_bytes(spec.headers, spec.rows)
+        raw_bytes = _render_xlsx_bytes(headers, rows)
     else:
         body = spec.body_markdown.strip()
-        if not body and (spec.headers or spec.rows):
+        if not body and (headers or rows):
             lines = []
-            if spec.headers:
-                lines.append(" | ".join(spec.headers))
-            for r in spec.rows:
+            if headers:
+                lines.append(" | ".join(headers))
+            for r in rows:
                 lines.append(" | ".join(r))
             body = "\n".join(lines)
         raw_bytes = _render_pdf_bytes(

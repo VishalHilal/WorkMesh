@@ -15,6 +15,7 @@ import {
   ArrowRight,
 } from 'lucide-react'
 import { useAuth } from '../context'
+import workmeshLogo from '../assets/workmesh-logo.png'
 
 export type NavTab = 'workspace' | 'documents' | 'assistant' | 'reports' | 'directory' | 'audit'
 
@@ -101,9 +102,11 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
           onClick={() => setMobileNavOpen(false)}
           className="flex items-center gap-2.5 group"
         >
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-extrabold text-sm shadow-xs">
-            W
-          </div>
+          <img
+            src={workmeshLogo}
+            alt="WorkMesh"
+            className="w-8 h-8 rounded-xl object-cover shadow-xs"
+          />
           <span className="font-bold text-slate-900 text-base tracking-tight">WorkMesh</span>
         </Link>
         <button

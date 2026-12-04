@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AuthContext, type AuthUser, type RegisterPayload } from './AuthContext'
+import { toUserFriendlyError } from '../lib/errors'
 
 const AUTH_STORAGE_KEY = 'workmesh_auth'
 
@@ -72,8 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const body = await res.json()
 
     if (!res.ok) {
-      const errorMessage =
-        body?.error?.message ?? 'Authentication failed. Please verify your credentials.'
+      const errorMessage = toUserFriendlyError(
+        body?.error?.message,
+        'Authentication failed. Please verify your credentials.'
+      )
       throw new Error(errorMessage)
     }
 
@@ -99,8 +102,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const body = await res.json()
 
     if (!res.ok) {
-      const errorMessage =
-        body?.error?.message ?? 'Registration failed. Please review your details.'
+      const errorMessage = toUserFriendlyError(
+        body?.error?.message,
+        'Registration failed. Please review your details.'
+      )
       throw new Error(errorMessage)
     }
 

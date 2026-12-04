@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
-import { useAuth } from '../../context'
+import { useAuth, useToast } from '../../context'
+import { toUserFriendlyError } from '../../lib/errors'
+import workmeshLogo from '../../assets/workmesh-logo.png'
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -17,6 +19,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { login } = useAuth()
+  const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -53,11 +56,13 @@ export function LoginPage() {
 
     try {
       await login(email.trim(), password)
+      showToast('Signed in successfully', 'success')
       const from = (location.state as { from?: { pathname: string } })?.from?.pathname ?? '/'
       navigate(from, { replace: true })
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Invalid credentials. Please try again.'
+      const message = toUserFriendlyError(err, 'Invalid credentials. Please try again.')
       setErrors({ form: message })
+      showToast(message, 'error')
     } finally {
       setIsLoading(false)
     }
@@ -73,9 +78,11 @@ export function LoginPage() {
     <div className="min-h-dvh flex items-center justify-center bg-slate-50 px-4 sm:px-6 lg:px-8 py-12">
       <div className="max-w-md w-full space-y-8 bg-white p-8 sm:p-10 rounded-2xl shadow-sm border border-slate-200">
         <div className="text-center">
-          <div className="w-10 h-10 mx-auto rounded-xl bg-indigo-600 flex items-center justify-center text-white font-bold text-lg shadow-xs mb-3">
-            WM
-          </div>
+          <img
+            src={workmeshLogo}
+            alt="WorkMesh"
+            className="w-11 h-11 mx-auto rounded-xl object-cover shadow-xs mb-3"
+          />
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
             Sign in to your account
           </h2>
@@ -87,7 +94,7 @@ export function LoginPage() {
         {errors.form && (
           <div
             role="alert"
-            className="rounded-lg bg-red-50 p-4 border border-red-200 text-sm text-red-700"
+            className="rounded-lg bg-red-50 p-4 border border-red-200 text-sm text-red-700 break-words overflow-hidden"
           >
             {errors.form}
           </div>
