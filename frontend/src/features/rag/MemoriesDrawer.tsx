@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Brain, Loader2, Trash2, X } from 'lucide-react'
+import { apiUrl } from '../../lib/api'
 
 export interface UserMemoryItem {
   id: string
@@ -31,7 +32,7 @@ export function MemoriesDrawer({ open, onClose, accessToken }: MemoriesDrawerPro
         if (cancelled) return null
         setLoading(true)
         setError(null)
-        return fetch('/api/v1/memories', {
+        return fetch(apiUrl('/api/v1/memories'), {
           headers: { Authorization: `Bearer ${accessToken}` },
         }).then((r) => r.json())
       })
@@ -62,7 +63,7 @@ export function MemoriesDrawer({ open, onClose, accessToken }: MemoriesDrawerPro
     setDeletingId(id)
     setError(null)
     try {
-      const res = await fetch(`/api/v1/memories/${id}`, {
+      const res = await fetch(apiUrl(`/api/v1/memories/${id}`), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       })

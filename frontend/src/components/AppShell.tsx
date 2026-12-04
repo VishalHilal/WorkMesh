@@ -8,7 +8,12 @@ import {
   Users,
   ShieldCheck,
   Search,
+  Plug,
+  Settings,
+  SlidersHorizontal,
+  User,
   HelpCircle,
+  ChevronUp,
   LogOut,
   Menu,
   X,
@@ -17,7 +22,15 @@ import {
 import { useAuth } from '../context'
 import workmeshLogo from '../assets/workmesh-logo.png'
 
-export type NavTab = 'workspace' | 'documents' | 'assistant' | 'reports' | 'directory' | 'audit'
+export type NavTab =
+  | 'workspace'
+  | 'documents'
+  | 'assistant'
+  | 'reports'
+  | 'connectors'
+  | 'settings'
+  | 'directory'
+  | 'audit'
 
 interface AppShellProps {
   currentTab: NavTab
@@ -37,6 +50,8 @@ const QUICK_ACTIONS: QuickAction[] = [
   { label: 'Ask AI Assistant', description: 'Query company docs & draft emails', to: '/assistant' },
   { label: 'Documents & Upload', description: 'Upload PDF, DOCX, or TXT knowledge files', to: '/documents' },
   { label: 'Generate Report', description: 'Create executive PDF or DOCX reports', to: '/reports' },
+  { label: 'Connectors & Outbox', description: 'Email outbox & workspace webhook plugins', to: '/connectors' },
+  { label: 'Settings & Memory', description: 'Manage AI saved memories & account', to: '/settings' },
   { label: 'Manage Employees', description: 'View directory & assign roles', to: '/admin/users', adminOnly: true },
   { label: 'Audit Logs', description: 'Inspect company security events', to: '/admin/audit-logs', adminOnly: true },
 ]
@@ -49,6 +64,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
 
   useEffect(() => {
@@ -58,6 +74,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
         setSearchOpen((prev) => !prev)
       } else if (e.key === 'Escape') {
         setSearchOpen(false)
+        setAccountMenuOpen(false)
         setHelpOpen(false)
       }
     }
@@ -84,6 +101,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
     { id: 'documents', label: 'Documents', to: '/documents', icon: FileText },
     { id: 'reports', label: 'Reports', to: '/reports', icon: FileBarChart2 },
     { id: 'assistant', label: 'AI Assistant', to: '/assistant', icon: Sparkles },
+    { id: 'connectors', label: 'Connectors', to: '/connectors', icon: Plug },
   ]
 
   const filteredActions = QUICK_ACTIONS.filter(
@@ -182,15 +200,131 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
         )}
       </nav>
 
-      {/* Footer Utility */}
-      <div className="p-3 border-t border-slate-100 space-y-1">
+      {/* Footer: ChatGPT-style Account Trigger + Upward Popover Menu */}
+      <div className="relative p-3 border-t border-slate-100">
+        {accountMenuOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setAccountMenuOpen(false)}
+            />
+            <div
+              role="menu"
+              aria-label="Account options"
+              className="absolute bottom-full left-3 right-3 mb-2 z-50 rounded-2xl bg-white border border-slate-200 shadow-xl py-1.5 text-sm overflow-hidden"
+            >
+              <div className="px-3.5 py-2.5 flex items-center gap-2.5 border-b border-slate-100">
+                <div className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-semibold text-xs shrink-0">
+                  {userInitials}
+                </div>
+                <div className="min-w-0 text-left">
+                  <p className="text-xs font-semibold text-slate-900 leading-tight truncate">
+                    {user?.firstName} {user?.lastName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-tight truncate">
+                    {formatRole(user?.role)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="py-1">
+                <Link
+                  to="/settings?tab=personalization"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    setMobileNavOpen(false)
+                  }}
+                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                >
+                  <SlidersHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Personalization</span>
+                </Link>
+                <Link
+                  to="/settings?tab=profile"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    setMobileNavOpen(false)
+                  }}
+                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                >
+                  <User className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Profile</span>
+                </Link>
+                <Link
+                  to="/settings?tab=general"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    setMobileNavOpen(false)
+                  }}
+                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                >
+                  <Settings className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Settings</span>
+                </Link>
+              </div>
+
+              <div className="border-t border-slate-100 py-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    setHelpOpen(true)
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer text-left"
+                >
+                  <HelpCircle className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Help</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    logout()
+                  }}
+                  aria-label="Sign out"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-left"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>Log out</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
         <button
           type="button"
-          onClick={() => setHelpOpen(true)}
-          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
+          onClick={() => setAccountMenuOpen((prev) => !prev)}
+          aria-expanded={accountMenuOpen}
+          aria-label="Account menu"
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-100/80 transition-colors cursor-pointer"
         >
-          <HelpCircle className="w-4 h-4 text-slate-400" />
-          <span>Help &amp; Support</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-semibold text-xs shadow-2xs shrink-0"
+              title={`${user?.firstName} ${user?.lastName}`}
+            >
+              {userInitials}
+            </div>
+            <div className="min-w-0 text-left">
+              <p className="text-xs font-semibold text-slate-900 leading-tight truncate">
+                {user?.firstName} {user?.lastName}
+              </p>
+              <p className="text-[11px] text-slate-500 leading-tight truncate">
+                {formatRole(user?.role)}
+              </p>
+            </div>
+          </div>
+          <ChevronUp
+            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+              accountMenuOpen ? 'rotate-180' : ''
+            }`}
+          />
         </button>
       </div>
     </div>
@@ -245,32 +379,6 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
               <kbd className="hidden sm:inline-block text-[11px] font-medium text-slate-400 bg-white px-1.5 py-0.5 rounded border border-slate-200">
                 ⌘K
               </kbd>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              <div
-                className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-semibold text-xs shadow-2xs"
-                title={`${user?.firstName} ${user?.lastName}`}
-              >
-                {userInitials}
-              </div>
-              <div className="hidden sm:block text-left">
-                <p className="text-sm font-semibold text-slate-900 leading-tight">
-                  {user?.firstName} {user?.lastName}
-                </p>
-                <p className="text-xs text-slate-500 leading-tight">{formatRole(user?.role)}</p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </header>

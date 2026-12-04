@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../../context'
+import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
 import type { GeneratedReportItem, ReportFormat, ReportTemplate } from './types'
 
@@ -49,7 +50,7 @@ export function ReportsPage() {
 
     async function loadReports() {
       try {
-        const res = await fetch('/api/v1/reports?page=1&limit=20', {
+        const res = await fetch(apiUrl('/api/v1/reports?page=1&limit=20'), {
           headers: { Authorization: `Bearer ${accessToken}` },
         })
         const body = (await res.json()) as {
@@ -96,7 +97,7 @@ export function ReportsPage() {
     setIsGenerating(true)
 
     try {
-      const res = await fetch('/api/v1/reports/generate', {
+      const res = await fetch(apiUrl('/api/v1/reports/generate'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -137,7 +138,7 @@ export function ReportsPage() {
     setDownloadingId(reportId)
 
     try {
-      const res = await fetch(`/api/v1/reports/${reportId}/download`, {
+      const res = await fetch(apiUrl(`/api/v1/reports/${reportId}/download`), {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
       const body = (await res.json()) as {
@@ -164,7 +165,7 @@ export function ReportsPage() {
     setDeletingId(reportId)
 
     try {
-      const res = await fetch(`/api/v1/reports/${reportId}`, {
+      const res = await fetch(apiUrl(`/api/v1/reports/${reportId}`), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       })

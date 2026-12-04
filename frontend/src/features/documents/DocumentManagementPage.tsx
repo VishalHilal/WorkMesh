@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../../context'
+import { apiUrl } from '../../lib/api'
 import type { DocumentItem } from './types'
 import { DocumentStatusBadge } from './DocumentStatusBadge'
 import { DocumentUploadModal } from './DocumentUploadModal'
@@ -37,7 +38,7 @@ export function DocumentManagementPage() {
         params.set('status', statusFilter)
       }
 
-      const res = await fetch(`/api/v1/documents?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/v1/documents?${params.toString()}`), {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -92,7 +93,7 @@ export function DocumentManagementPage() {
 
   const handleDownload = async (doc: DocumentItem) => {
     try {
-      const res = await fetch(`/api/v1/documents/${doc.id}`, {
+      const res = await fetch(apiUrl(`/api/v1/documents/${doc.id}`), {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -120,7 +121,7 @@ export function DocumentManagementPage() {
 
     setDeletingId(doc.id)
     try {
-      const res = await fetch(`/api/v1/documents/${doc.id}`, {
+      const res = await fetch(apiUrl(`/api/v1/documents/${doc.id}`), {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -159,7 +160,7 @@ export function DocumentManagementPage() {
   const handleRetry = async (doc: DocumentItem) => {
     setRetryingId(doc.id)
     try {
-      const res = await fetch(`/api/v1/documents/${doc.id}/retry`, {
+      const res = await fetch(apiUrl(`/api/v1/documents/${doc.id}/retry`), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,

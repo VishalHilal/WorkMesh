@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { CheckCircle2, Loader2, Mail, Send, Trash2, Webhook, X } from 'lucide-react'
+import { apiUrl } from '../../lib/api'
 
 interface OutboxItem {
   id: string
@@ -52,10 +53,10 @@ export function OutboxModal({ open, onClose, accessToken, userRole }: OutboxModa
         setLoading(true)
         setError(null)
         return Promise.all([
-          fetch('/api/v1/agents/email/outbox', {
+          fetch(apiUrl('/api/v1/agents/email/outbox'), {
             headers: { Authorization: `Bearer ${accessToken}` },
           }).then((r) => r.json()),
-          fetch('/api/v1/connectors', {
+          fetch(apiUrl('/api/v1/connectors'), {
             headers: { Authorization: `Bearer ${accessToken}` },
           }).then((r) => r.json()),
         ])
@@ -97,7 +98,7 @@ export function OutboxModal({ open, onClose, accessToken, userRole }: OutboxModa
     setError(null)
 
     try {
-      const res = await fetch('/api/v1/connectors/webhook', {
+      const res = await fetch(apiUrl('/api/v1/connectors/webhook'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -127,7 +128,7 @@ export function OutboxModal({ open, onClose, accessToken, userRole }: OutboxModa
     setSavingWebhook(true)
     setError(null)
     try {
-      await fetch('/api/v1/connectors/webhook', {
+      await fetch(apiUrl('/api/v1/connectors/webhook'), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       })

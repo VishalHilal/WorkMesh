@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../../context'
+import { apiUrl } from '../../lib/api'
 import type { UserListItem } from './types'
 import { RoleBadge } from './RoleBadge'
 import { RoleChangeModal } from './RoleChangeModal'
@@ -26,7 +27,7 @@ export function UserManagementPage() {
       if (search.trim()) params.set('search', search.trim())
       if (roleFilter !== 'ALL') params.set('role', roleFilter)
 
-      const res = await fetch(`/api/v1/users?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/v1/users?${params.toString()}`), {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },

@@ -29,6 +29,8 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./
 
+RUN mkdir -p /app/storage && chown -R node:node /app/storage
+
 USER node
 EXPOSE 4000
 
