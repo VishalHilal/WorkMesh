@@ -170,7 +170,7 @@ export function KnowledgeAssistantPage() {
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Record<string, 'up' | 'down' | undefined>>({})
-  const [chatMode, setChatMode] = useState<'agent' | 'rag'>('agent')
+  const chatMode = 'agent' as const
 
   // Conversation Threads State
   const [threads, setThreads] = useState<ConversationThreadItem[]>([])
@@ -223,7 +223,6 @@ export function KnowledgeAssistantPage() {
 
   const {
     voiceMode,
-    setVoiceMode,
     isListening,
     speakingMessageId,
     startListening,
@@ -1370,7 +1369,7 @@ export function KnowledgeAssistantPage() {
               className="w-full resize-none bg-transparent px-2.5 py-1.5 text-xs sm:text-sm border-0 focus:outline-none text-slate-900 placeholder:text-slate-400 disabled:opacity-50 max-h-[140px] leading-relaxed"
             />
 
-            {/* 3. Bottom Toolbar (Left: Attach + Mode, Right: Voice + Mic + Send) */}
+            {/* 3. Bottom Toolbar (Left: Attach, Right: Mic + Send) */}
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100/80">
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
@@ -1411,35 +1410,6 @@ export function KnowledgeAssistantPage() {
                     </span>
                   )}
                 </button>
-
-                <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] sm:text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setChatMode('agent')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
-                      chatMode === 'agent'
-                        ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title="Multi-Agent Supervisor: intent routing to knowledge search or office workflows"
-                  >
-                    <Workflow className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span>Multi-Agent</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatMode('rag')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
-                      chatMode === 'rag'
-                        ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title="Standard RAG: direct vector retrieval from company documents"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span>Standard RAG</span>
-                  </button>
-                </div>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1449,33 +1419,6 @@ export function KnowledgeAssistantPage() {
                     <span className="hidden sm:inline">Listening...</span>
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !voiceMode
-                    setVoiceMode(next)
-                    if (!next) {
-                      stopListening()
-                      stopSpeaking()
-                    }
-                    showToast(
-                      next
-                        ? 'Voice mode enabled. Tap the mic to speak and hear replies aloud.'
-                        : 'Voice mode turned off.',
-                      'info'
-                    )
-                  }}
-                  aria-pressed={voiceMode}
-                  aria-label="Toggle Voice Mode"
-                  className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer shrink-0 ${
-                    voiceMode
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                  title="Hands-free Voice Mode (auto-submit speech & read replies aloud)"
-                >
-                  <Volume2 className="w-4 h-4 shrink-0" />
-                </button>
                 <button
                   type="button"
                   onClick={() => (isListening ? stopListening() : startListening())}

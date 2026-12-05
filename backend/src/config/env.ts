@@ -33,6 +33,20 @@ const envSchema = z.object({
 
   // Security / CORS
   CORS_ORIGINS: z.string().default('http://localhost:3000,http://localhost:5173'),
+  PUBLIC_BACKEND_URL: z.string().optional(),
+  FRONTEND_URL: z.string().optional(),
+
+  // First-Party OAuth 2.0 Connectors (optional per provider)
+  GITHUB_CLIENT_ID: z.string().optional(),
+  GITHUB_CLIENT_SECRET: z.string().optional(),
+  NOTION_CLIENT_ID: z.string().optional(),
+  NOTION_CLIENT_SECRET: z.string().optional(),
+  SLACK_CLIENT_ID: z.string().optional(),
+  SLACK_CLIENT_SECRET: z.string().optional(),
+  ATLASSIAN_CLIENT_ID: z.string().optional(),
+  ATLASSIAN_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
 })
 
 const parsed = envSchema.safeParse(process.env)
