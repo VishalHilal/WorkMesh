@@ -1,8 +1,10 @@
 """Office Agent node: specialized prompt and execution for safe enterprise drafting."""
 
+import base64
 import json
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import bindparam, text
@@ -20,6 +22,7 @@ from app.services.retriever import retrieve_relevant_chunks
 from app.services.sandbox_executor import (
     analyze_tabular_data,
     generate_chart_in_sandbox,
+    transform_tabular_data,
 )
 from app.services.storage import download_object
 
@@ -41,7 +44,50 @@ _CHART_INTENT_RE = re.compile(
     r"\b(?:chart|plot|graph|bar\s+chart|line\s+chart|pie\s+chart|visuali[sz]e)\b",
     re.IGNORECASE,
 )
+_TRANSFORM_INTENT_RE = re.compile(
+    r"\b(?:remove\s+duplicates|deduplicate|filter|sort|add\s+(?:a\s+)?column|rename\s+column|clean|transform|edit|modify|update)\b.*\b(?:csv|xlsx|excel|spreadsheet|file|rows?|columns?)\b|\b(?:re-?export)\b",
+    re.IGNORECASE,
+)
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def _find_tabular_document(
+    company_id: str,
+    document_ids: list[str] | None,
+) -> tuple[str, str] | None:
+    """Return (fileName, storageKey) for the scoped or latest READY CSV/XLSX document."""
+    if not company_id:
+        return None
+    doc_ids = [d for d in (document_ids or []) if isinstance(d, str) and d.strip()]
+    try:
+        with Session(get_engine()) as db_session:
+            row = None
+            if doc_ids:
+                scoped_stmt = text(
+                    'SELECT "fileName", "storageKey" FROM "Document" '
+                    'WHERE "companyId" = :cid AND "id" IN :doc_ids '
+                    'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
+                    'ORDER BY "createdAt" DESC LIMIT 1'
+                ).bindparams(bindparam("doc_ids", expanding=True))
+                row = db_session.execute(
+                    scoped_stmt,
+                    {"cid": company_id, "doc_ids": doc_ids},
+                ).first()
+            if not row:
+                row = db_session.execute(
+                    text(
+                        'SELECT "fileName", "storageKey" FROM "Document" '
+                        'WHERE "companyId" = :cid AND "status" = \'READY\' '
+                        'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
+                        'ORDER BY "createdAt" DESC LIMIT 1'
+                    ),
+                    {"cid": company_id},
+                ).first()
+            if row:
+                return (row[0], row[1])
+    except Exception as db_exc:  # noqa: BLE001
+        logger.debug("Tabular document lookup skipped: %s", db_exc)
+    return None
 
 OFFICE_AGENT_SYSTEM_PROMPT = """You are WorkMesh Office Agent, an enterprise administrative workflow assistant for WorkMesh Technologies Pvt. Ltd.
 Your job is to assist employees with internal office workflows: drafting professional memos, executive announcements, meeting summaries, follow-up emails, and structured action-item checklists.
@@ -312,8 +358,15 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
 
     is_email = bool(_EMAIL_INTENT_RE.search(query))
     is_chart = not is_email and bool(_CHART_INTENT_RE.search(query))
-    is_artifact = not is_email and not is_chart and bool(_ARTIFACT_INTENT_RE.search(query))
-    is_analysis = not is_email and not is_chart and not is_artifact and bool(_DATA_ANALYSIS_INTENT_RE.search(query))
+    is_transform = not is_email and not is_chart and bool(_TRANSFORM_INTENT_RE.search(query))
+    is_artifact = not is_email and not is_chart and not is_transform and bool(_ARTIFACT_INTENT_RE.search(query))
+    is_analysis = (
+        not is_email
+        and not is_chart
+        and not is_transform
+        and not is_artifact
+        and bool(_DATA_ANALYSIS_INTENT_RE.search(query))
+    )
     draft_payload: dict[str, Any] | None = None
     artifact_payload: dict[str, Any] | None = None
     analysis_ran = False
@@ -330,8 +383,6 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 "> ⚠️ **WorkMesh Safe Execution Notice**: This draft is awaiting your explicit approval before sending."
             )
         elif is_chart:
-            import base64
-
             chart_prompt = (
                 f"Extract chart data for this request as JSON ONLY with keys "
                 f'"title" (string), "chart_type" ("bar"|"line"|"pie"), "labels" (list of strings), '
@@ -361,6 +412,58 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 draft = f"I generated your **{spec['chart_type']}** chart (`{artifact_payload['file_name']}`) in the sandbox."
             else:
                 draft = "I could not generate the chart image in the sandbox. Please check your data and try again."
+        elif is_transform:
+            tabular_doc = _find_tabular_document(
+                state.get("company_id", ""),
+                state.get("document_ids"),
+            )
+            if tabular_doc:
+                file_name, storage_key = tabular_doc
+                file_bytes = download_object(storage_key)
+                preview_text = parse_document(file_name, file_bytes)
+                target_format: str | None = None
+                if re.search(r"\b(?:xlsx|excel)\b", query, re.IGNORECASE):
+                    target_format = "xlsx"
+                elif re.search(r"\bcsv\b", query, re.IGNORECASE):
+                    target_format = "csv"
+
+                export_name, output_bytes, exec_res = transform_tabular_data(
+                    file_name=file_name,
+                    file_bytes=file_bytes,
+                    instruction=query,
+                    preview_text=preview_text,
+                    target_format=target_format,
+                )
+                if exec_res.success and output_bytes:
+                    inferred_ext = Path(file_name).suffix.lstrip(".").lower()
+                    out_ext = "xlsx" if (target_format or inferred_ext) == "xlsx" else "csv"
+                    mime_type = (
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        if out_ext == "xlsx"
+                        else "text/csv"
+                    )
+                    artifact_payload = {
+                        "file_name": export_name,
+                        "mime_type": mime_type,
+                        "format": out_ext,
+                        "file_size": len(output_bytes),
+                        "content_base64": base64.b64encode(output_bytes).decode("ascii"),
+                    }
+                    summary = exec_res.stdout or "Transformation completed cleanly."
+                    draft = (
+                        f"I edited `{file_name}` in the sandbox and exported `{export_name}`.\n\n"
+                        f"{summary}"
+                    )
+                else:
+                    draft = (
+                        f"I attempted to transform `{file_name}` in the sandbox, but the script did not complete cleanly: "
+                        f"{exec_res.stderr or 'No output file produced.'}"
+                    )
+            else:
+                draft = (
+                    "I could not find an uploaded CSV or Excel spreadsheet in your workspace to edit. "
+                    "Please upload or attach a `.csv` or `.xlsx` file and try again."
+                )
         elif is_artifact:
             artifact_payload = generate_artifact_payload(
                 instruction=query,
@@ -374,38 +477,10 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 f"(`{artifact_payload['file_name']}`). Use the download card below to save it."
             )
         elif is_analysis:
-            company_id = state.get("company_id", "")
-            tabular_doc = None
-            if company_id:
-                doc_ids = [d for d in (state.get("document_ids") or []) if isinstance(d, str) and d.strip()]
-                try:
-                    with Session(get_engine()) as db_session:
-                        row = None
-                        if doc_ids:
-                            scoped_stmt = text(
-                                'SELECT "fileName", "storageKey" FROM "Document" '
-                                'WHERE "companyId" = :cid AND "id" IN :doc_ids '
-                                'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
-                                'ORDER BY "createdAt" DESC LIMIT 1'
-                            ).bindparams(bindparam("doc_ids", expanding=True))
-                            row = db_session.execute(
-                                scoped_stmt,
-                                {"cid": company_id, "doc_ids": doc_ids},
-                            ).first()
-                        if not row:
-                            row = db_session.execute(
-                                text(
-                                    'SELECT "fileName", "storageKey" FROM "Document" '
-                                    'WHERE "companyId" = :cid AND "status" = \'READY\' '
-                                    'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
-                                    'ORDER BY "createdAt" DESC LIMIT 1'
-                                ),
-                                {"cid": company_id},
-                            ).first()
-                        if row:
-                            tabular_doc = (row[0], row[1])
-                except Exception as db_exc:  # noqa: BLE001
-                    logger.debug("Tabular document lookup skipped: %s", db_exc)
+            tabular_doc = _find_tabular_document(
+                state.get("company_id", ""),
+                state.get("document_ids"),
+            )
 
             if tabular_doc:
                 file_name, storage_key = tabular_doc
