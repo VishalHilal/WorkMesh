@@ -20,7 +20,6 @@ import {
   FileBarChart2,
   History,
   ArrowRight,
-  Mail,
   Send,
   FolderOpen,
   ThumbsUp,
@@ -33,13 +32,6 @@ interface RecentDocItem {
   id: string
   title: string
   status: 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED' | string
-  createdAt: string
-}
-
-interface PendingDraftItem {
-  id: string
-  to: string
-  subject: string
   createdAt: string
 }
 
@@ -95,7 +87,6 @@ function DashboardShell() {
 
   const [heroPrompt, setHeroPrompt] = useState('')
   const [recentDocs, setRecentDocs] = useState<RecentDocItem[]>([])
-  const [pendingDrafts, setPendingDrafts] = useState<PendingDraftItem[]>([])
   const [recentThreads, setRecentThreads] = useState<RecentThreadItem[]>([])
   const [recentAudits, setRecentAudits] = useState<RecentAuditItem[]>([])
   const [qualityMetrics, setQualityMetrics] = useState<RagQualityMetrics | null>(null)
@@ -107,13 +98,6 @@ function DashboardShell() {
     const requests: Array<Promise<unknown>> = [
       Promise.resolve(
         fetch(apiUrl('/api/v1/documents?limit=4'), {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-      )
-        .then((r) => (r && r.ok ? r.json() : null))
-        .catch(() => null),
-      Promise.resolve(
-        fetch(apiUrl('/api/v1/agents/email/pending'), {
           headers: { Authorization: `Bearer ${accessToken}` },
         })
       )
@@ -154,19 +138,15 @@ function DashboardShell() {
       )
     }
 
-    Promise.all(requests).then(([docsRes, draftsRes, threadsRes, auditsRes, qualityRes]) => {
+    Promise.all(requests).then(([docsRes, threadsRes, auditsRes, qualityRes]) => {
       if (cancelled) return
       const docsBody = docsRes as { data?: RecentDocItem[] } | null
-      const draftsBody = draftsRes as { data?: PendingDraftItem[] } | null
       const threadsBody = threadsRes as { data?: RecentThreadItem[] } | null
       const auditsBody = auditsRes as { data?: RecentAuditItem[] } | null
       const qualityBody = qualityRes as { data?: RagQualityMetrics } | null
 
       if (docsBody?.data && Array.isArray(docsBody.data)) {
         setRecentDocs(docsBody.data.slice(0, 4))
-      }
-      if (draftsBody?.data && Array.isArray(draftsBody.data)) {
-        setPendingDrafts(draftsBody.data.slice(0, 4))
       }
       if (threadsBody?.data && Array.isArray(threadsBody.data)) {
         setRecentThreads(threadsBody.data.slice(0, 5))
@@ -325,18 +305,6 @@ function DashboardShell() {
                       tone: 'bg-indigo-50 text-indigo-600',
                     })
                   }
-                  for (const draft of pendingDrafts) {
-                    if (activityItems.length >= 5) break
-                    activityItems.push({
-                      id: `draft-${draft.id}`,
-                      label: `Email draft: ${draft.subject}`,
-                      subtitle: `To ${draft.to}`,
-                      time: new Date(draft.createdAt).toLocaleDateString(),
-                      to: '/assistant',
-                      icon: Mail,
-                      tone: 'bg-amber-50 text-amber-600',
-                    })
-                  }
                 }
 
                 const itemsToRender =
@@ -381,50 +349,8 @@ function DashboardShell() {
             </ul>
           </section>
 
-          {/* Right 1/3: Pending Approvals + Recent Documents */}
+          {/* Right 1/3: Recent Documents & Admin Quality */}
           <div className="space-y-6">
-            {/* Pending Approvals */}
-            <section className="bg-white rounded-2xl border border-indigo-100/80 shadow-2xs overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-amber-600" />
-                  <h2 className="text-sm font-bold text-slate-900">Pending approvals</h2>
-                </div>
-                <Link
-                  to="/assistant"
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-                >
-                  Open chat
-                </Link>
-              </div>
-              {pendingDrafts.length === 0 ? (
-                <div className="px-5 py-6 text-center">
-                  <p className="text-xs font-medium text-slate-600">No pending email drafts</p>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Draft an email in AI Assistant to review and approve it.
-                  </p>
-                </div>
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {pendingDrafts.map((draft) => (
-                    <li key={draft.id}>
-                      <Link
-                        to="/assistant"
-                        className="block px-5 py-3 hover:bg-amber-50/40 transition-colors"
-                      >
-                        <p className="text-xs font-semibold text-slate-800 truncate">
-                          {draft.subject}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                          To: {draft.to}
-                        </p>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
             {/* Recent Documents */}
             <section className="bg-white rounded-2xl border border-indigo-100/80 shadow-2xs overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
