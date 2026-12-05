@@ -44,6 +44,10 @@ _CHART_INTENT_RE = re.compile(
     r"\b(?:chart|plot|graph|bar\s+chart|line\s+chart|pie\s+chart|visuali[sz]e)\b",
     re.IGNORECASE,
 )
+_DIAGRAM_INTENT_RE = re.compile(
+    r"\b(?:flowchart|flow\s+chart|mermaid|sequence\s+diagram|architecture\s+diagram|org\s+chart|er\s+diagram|state\s+diagram|mindmap|diagram)\b",
+    re.IGNORECASE,
+)
 _TRANSFORM_INTENT_RE = re.compile(
     r"\b(?:remove\s+duplicates|deduplicate|filter|sort|add\s+(?:a\s+)?column|rename\s+column|clean|transform|edit|modify|update)\b.*\b(?:csv|xlsx|excel|spreadsheet|file|rows?|columns?)\b|\b(?:re-?export)\b",
     re.IGNORECASE,
@@ -106,6 +110,8 @@ Strict Enterprise Safety Guardrails:
 3. Tone and Style:
    - Maintain a crisp, professional, enterprise-grade executive tone.
    - Use clean Markdown headers, bullet points, and callouts for readability.
+4. Diagrams and Flowcharts:
+   - When the user asks for a flowchart, sequence diagram, architecture diagram, org chart, ER diagram, or state diagram, output a valid fenced ```mermaid code block so the UI renders it interactively with SVG/PNG export.
 """
 
 EMAIL_DRAFT_JSON_PROMPT = """You are WorkMesh Office Agent drafting an email for human-in-the-loop approval.
@@ -357,7 +363,8 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
     ]
 
     is_email = bool(_EMAIL_INTENT_RE.search(query))
-    is_chart = not is_email and bool(_CHART_INTENT_RE.search(query))
+    is_diagram = not is_email and bool(_DIAGRAM_INTENT_RE.search(query))
+    is_chart = not is_email and not is_diagram and bool(_CHART_INTENT_RE.search(query))
     is_transform = not is_email and not is_chart and bool(_TRANSFORM_INTENT_RE.search(query))
     is_artifact = not is_email and not is_chart and not is_transform and bool(_ARTIFACT_INTENT_RE.search(query))
     is_analysis = (
