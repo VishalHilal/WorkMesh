@@ -48,10 +48,18 @@ def retrieve_relevant_chunks(
         stmt = stmt.where(DocumentChunk.document_id.in_(document_ids))
 
     # 3. Filter by similarity threshold and order by nearest distance
-    stmt = stmt.where((1.0 - distance_expr) >= threshold)
-    stmt = stmt.order_by(distance_expr.asc()).limit(top_k)
+    filtered_stmt = stmt.where((1.0 - distance_expr) >= threshold).order_by(
+        distance_expr.asc()
+    ).limit(top_k)
 
-    rows = session.execute(stmt).all()
+    rows = session.execute(filtered_stmt).all()
+
+    # If the caller explicitly scoped to specific document_ids and threshold filtering
+    # returned nothing (e.g. broad summary/overview questions), fall back to top_k chunks
+    # from those scoped documents.
+    if not rows and document_ids:
+        fallback_stmt = stmt.order_by(distance_expr.asc()).limit(top_k)
+        rows = session.execute(fallback_stmt).all()
 
     matches: list[ChunkMatch] = []
     for chunk, similarity in rows:

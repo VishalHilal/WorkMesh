@@ -1,6 +1,6 @@
-import { isValidElement, useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
+import { isValidElement, memo, useMemo, useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   Sparkles,
@@ -30,7 +30,6 @@ import {
   MicOff,
   Volume2,
   Square,
-  Paperclip,
   Upload,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
@@ -45,6 +44,112 @@ import { ArtifactDownloadCard } from './ArtifactDownloadCard'
 import { MermaidDiagramCard } from './MermaidDiagramCard'
 import { useVoiceInteraction } from './useVoiceInteraction'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
+
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
+
+function formatMarkdownWithCitations(content: string, citations?: Citation[]) {
+  if (!citations || citations.length === 0) {
+    // Hide raw [Source: ...] markers (including a half-streamed one) until citations arrive
+    return content.replace(/\[Source:[^\]]*\]?/g, '')
+  }
+  const idToNum = new Map(citations.map((c, i) => [c.chunk_id, i + 1]))
+
+  return content.replace(/\[Source:\s*([^\]]+)\]/g, (_, ids) => {
+    const parts = ids
+      .split(',')
+      .map((id: string) => {
+        const cleanId = id.trim()
+        const num = idToNum.get(cleanId)
+        return num ? `[${num}](#cite-${cleanId})` : ''
+      })
+      .filter(Boolean)
+    return parts.length > 0 ? parts.join(' ') : ''
+  })
+}
+
+const MarkdownMessageBody = memo(function MarkdownMessageBody({
+  content,
+  citations,
+  onSelectCitation,
+}: {
+  content: string
+  citations?: Citation[]
+  onSelectCitation: (citation: Citation) => void
+}) {
+  const components = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) => {
+        if (href?.startsWith('#cite-')) {
+          const chunkId = href.replace('#cite-', '')
+          const citation = citations?.find((c) => c.chunk_id === chunkId)
+          return (
+            <button
+              type="button"
+              onClick={() => citation && onSelectCitation(citation)}
+              className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 mx-0.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded transition-colors cursor-pointer align-baseline"
+              title={citation ? `Source from document ${citation.document_id}` : 'Source citation'}
+            >
+              {children}
+            </button>
+          )
+        }
+        return (
+          <a
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-indigo-600 hover:text-indigo-800 underline font-medium"
+          >
+            {children}
+          </a>
+        )
+      },
+      p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
+      ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1">{children}</ul>,
+      ol: ({ children }) => <ol className="list-decimal pl-5 mb-3 space-y-1">{children}</ol>,
+      li: ({ children }) => <li className="pl-0.5">{children}</li>,
+      pre: ({ children }) => {
+        if (
+          isValidElement<{ className?: string }>(children) &&
+          children.props?.className?.includes('language-mermaid')
+        ) {
+          return <>{children}</>
+        }
+        return (
+          <pre className="my-3 overflow-x-auto rounded-xl bg-slate-900 p-3.5 text-slate-100 text-xs font-mono">
+            {children}
+          </pre>
+        )
+      },
+      code: ({ className, children }) => {
+        const match = /language-(\w+)/.exec(className || '')
+        if (match?.[1] === 'mermaid') {
+          return <MermaidDiagramCard chart={String(children).replace(/\n$/, '')} />
+        }
+        if (match) {
+          return <code className={className}>{children}</code>
+        }
+        return (
+          <code className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-800 font-mono text-[11px]">
+            {children}
+          </code>
+        )
+      },
+    }),
+    [citations, onSelectCitation]
+  )
+
+  const formatted = useMemo(
+    () => formatMarkdownWithCitations(content, citations),
+    [content, citations]
+  )
+
+  return (
+    <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={components}>
+      {formatted}
+    </ReactMarkdown>
+  )
+})
 
 const STARTER_PROMPTS = [
   'What is our sick leave and annual vacation policy?',
@@ -108,7 +213,7 @@ export function KnowledgeAssistantPage() {
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const flushRef = useRef<(() => void) | null>(null)
   const sendQueryRef = useRef<(q: string) => Promise<void>>(async () => {})
@@ -614,27 +719,6 @@ export function KnowledgeAssistantPage() {
     handleSendQuery(inputValue)
   }
 
-  // Pre-process markdown: replace [Source: chunk-id] with [1](#cite-chunk-id)
-  const formatMarkdownWithCitations = (content: string, citations?: Citation[]) => {
-    if (!citations || citations.length === 0) {
-      // Hide raw [Source: ...] markers (including a half-streamed one) until citations arrive
-      return content.replace(/\[Source:[^\]]*\]?/g, '')
-    }
-    const idToNum = new Map(citations.map((c, i) => [c.chunk_id, i + 1]))
-
-    return content.replace(/\[Source:\s*([^\]]+)\]/g, (_, ids) => {
-      const parts = ids
-        .split(',')
-        .map((id: string) => {
-          const cleanId = id.trim()
-          const num = idToNum.get(cleanId)
-          return num ? `[${num}](#cite-${cleanId})` : ''
-        })
-        .filter(Boolean)
-      return parts.length > 0 ? parts.join(' ') : ''
-    })
-  }
-
   // Filter threads by search term
   const filteredThreads = threads.filter((t) =>
     t.title.toLowerCase().includes(searchThread.toLowerCase().trim())
@@ -954,70 +1038,11 @@ export function KnowledgeAssistantPage() {
                       {isLoading && msgIdx === messages.length - 1 && !message.content && (
                         <p className="text-xs text-slate-400">Working on it…</p>
                       )}
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          a: ({ href, children }) => {
-                            if (href?.startsWith('#cite-')) {
-                              const chunkId = href.replace('#cite-', '')
-                              const citation = message.citations?.find((c) => c.chunk_id === chunkId)
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() => citation && setSelectedCitation(citation)}
-                                  className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 mx-0.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded transition-colors cursor-pointer align-baseline"
-                                  title={citation ? `Source from document ${citation.document_id}` : 'Source citation'}
-                                >
-                                  {children}
-                                </button>
-                              )
-                            }
-                            return (
-                              <a
-                                href={href}
-                                target="_blank"
-                                rel="noreferrer noopener"
-                                className="text-indigo-600 hover:text-indigo-800 underline font-medium"
-                              >
-                                {children}
-                              </a>
-                            )
-                          },
-                          p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-                          ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1">{children}</ul>,
-                          ol: ({ children }) => <ol className="list-decimal pl-5 mb-3 space-y-1">{children}</ol>,
-                          li: ({ children }) => <li className="pl-0.5">{children}</li>,
-                          pre: ({ children }) => {
-                            if (
-                              isValidElement<{ className?: string }>(children) &&
-                              children.props?.className?.includes('language-mermaid')
-                            ) {
-                              return <>{children}</>
-                            }
-                            return (
-                              <pre className="my-3 overflow-x-auto rounded-xl bg-slate-900 p-3.5 text-slate-100 text-xs font-mono">
-                                {children}
-                              </pre>
-                            )
-                          },
-                          code: ({ className, children }) => {
-                            const match = /language-(\w+)/.exec(className || '')
-                            if (match?.[1] === 'mermaid') {
-                              return <MermaidDiagramCard chart={String(children).replace(/\n$/, '')} />
-                            }
-                            if (match) {
-                              return <code className={className}>{children}</code>
-                            }
-                            return (
-                              <code className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-800 font-mono text-[11px]">
-                                {children}
-                              </code>
-                            )
-                          },
-                        }}
-                      >
-                        {formatMarkdownWithCitations(message.content, message.citations)}
-                      </ReactMarkdown>
+                      <MarkdownMessageBody
+                        content={message.content}
+                        citations={message.citations}
+                        onSelectCitation={setSelectedCitation}
+                      />
                     </div>
 
                     {/* Citations Footer Drawer Links */}
@@ -1293,9 +1318,9 @@ export function KnowledgeAssistantPage() {
               </>
             )}
 
-            {/* Selected Document Scope Chips */}
+            {/* 1. Selected Document Scope Chips */}
             {selectedDocs.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pb-2 mb-1.5 border-b border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5 px-1 pb-2">
                 {selectedDocs.map((doc) => (
                   <span
                     key={doc.id}
@@ -1318,159 +1343,174 @@ export function KnowledgeAssistantPage() {
               </div>
             )}
 
-            {/* Mode Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pb-2 mb-1.5 border-b border-slate-100">
-              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+            {/* 2. Full-Width Textarea */}
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={inputValue}
+              onChange={(e) => {
+                setInputValue(e.target.value)
+                e.target.style.height = 'auto'
+                e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  if (inputValue.trim() && !isLoading) {
+                    handleSendQuery(inputValue)
+                  }
+                }
+              }}
+              placeholder={
+                isListening
+                  ? 'Listening to your voice...'
+                  : "Ask a question about your company's documents..."
+              }
+              disabled={isLoading}
+              className="w-full resize-none bg-transparent px-2.5 py-1.5 text-xs sm:text-sm border-0 focus:outline-none text-slate-900 placeholder:text-slate-400 disabled:opacity-50 max-h-[140px] leading-relaxed"
+            />
+
+            {/* 3. Bottom Toolbar (Left: Attach + Mode, Right: Voice + Mic + Send) */}
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100/80">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setChatMode('agent')}
-                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
-                    chatMode === 'agent'
-                      ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                  onClick={async () => {
+                    const nextOpen = !docPickerOpen
+                    setDocPickerOpen(nextOpen)
+                    if (nextOpen && accessToken) {
+                      setIsLoadingDocs(true)
+                      try {
+                        const res = await fetch(apiUrl('/api/v1/documents?status=READY'), {
+                          headers: { Authorization: `Bearer ${accessToken}` },
+                        })
+                        if (res.ok) {
+                          const body = await res.json()
+                          setAvailableDocs(body.data || [])
+                        }
+                      } catch {
+                        // Best-effort fetch
+                      } finally {
+                        setIsLoadingDocs(false)
+                      }
+                    }
+                  }}
+                  aria-expanded={docPickerOpen}
+                  aria-label="Scope to documents"
+                  className={`relative inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                    selectedDocs.length > 0 || docPickerOpen
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
-                  title="Multi-Agent Supervisor: intent routing to knowledge search or office workflows"
+                  title="Attach or scope to uploaded documents"
                 >
-                  <Workflow className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>Multi-Agent</span>
+                  <Plus className="w-4 h-4 shrink-0" />
+                  {selectedDocs.length > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center">
+                      {selectedDocs.length}
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setChatMode('rag')}
-                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
-                    chatMode === 'rag'
-                      ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Standard RAG: direct vector retrieval from company documents"
-                >
-                  <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>Standard RAG</span>
-                </button>
+
+                <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] sm:text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setChatMode('agent')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
+                      chatMode === 'agent'
+                        ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Multi-Agent Supervisor: intent routing to knowledge search or office workflows"
+                  >
+                    <Workflow className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Multi-Agent</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChatMode('rag')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer font-medium whitespace-nowrap ${
+                      chatMode === 'rag'
+                        ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Standard RAG: direct vector retrieval from company documents"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Standard RAG</span>
+                  </button>
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !voiceMode
-                  setVoiceMode(next)
-                  if (!next) {
-                    stopListening()
-                    stopSpeaking()
-                  }
-                  showToast(
-                    next
-                      ? 'Voice mode enabled. Tap the mic to speak and hear replies aloud.'
-                      : 'Voice mode turned off.',
-                    'info'
-                  )
-                }}
-                aria-pressed={voiceMode}
-                aria-label="Toggle Voice Mode"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                  voiceMode
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
-                }`}
-                title="Hands-free Voice Mode (auto-submit speech & read replies aloud)"
-              >
-                <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Voice Mode</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  const nextOpen = !docPickerOpen
-                  setDocPickerOpen(nextOpen)
-                  if (nextOpen && accessToken) {
-                    setIsLoadingDocs(true)
-                    try {
-                      const res = await fetch(apiUrl('/api/v1/documents?status=READY'), {
-                        headers: { Authorization: `Bearer ${accessToken}` },
-                      })
-                      if (res.ok) {
-                        const body = await res.json()
-                        setAvailableDocs(body.data || [])
-                      }
-                    } catch {
-                      // Best-effort fetch
-                    } finally {
-                      setIsLoadingDocs(false)
-                    }
-                  }
-                }}
-                aria-expanded={docPickerOpen}
-                aria-label="Scope to documents"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                  selectedDocs.length > 0 || docPickerOpen
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
-                }`}
-                title="Scope query to specific uploaded documents"
-              >
-                <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">
-                  {selectedDocs.length > 0 ? `Docs (${selectedDocs.length})` : 'Documents'}
-                </span>
-              </button>
-
-              {isListening && (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700 whitespace-nowrap shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                  Listening...
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                placeholder={
-                  isListening
-                    ? 'Listening to your voice...'
-                    : "Ask a question about your company's documents..."
-                }
-                disabled={isLoading}
-                className="flex-1 min-w-0 px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-transparent border-0 focus:outline-none text-slate-900 placeholder:text-slate-400 disabled:opacity-50"
-              />
-              <button
-                type="button"
-                onClick={() => (isListening ? stopListening() : startListening())}
-                disabled={isLoading}
-                aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
-                title={isListening ? 'Stop listening' : 'Speak your question'}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
-                  isListening
-                    ? 'bg-rose-600 hover:bg-rose-700 border-rose-600 text-white animate-pulse'
-                    : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 text-slate-600 hover:text-indigo-700'
-                }`}
-              >
-                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-              {isLoading ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isListening && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-semibold text-rose-700 whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                    <span className="hidden sm:inline">Listening...</span>
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={handleStop}
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-900 text-white transition-colors shadow-2xs cursor-pointer shrink-0"
-                  aria-label="Stop generating"
-                  title="Stop generating"
+                  onClick={() => {
+                    const next = !voiceMode
+                    setVoiceMode(next)
+                    if (!next) {
+                      stopListening()
+                      stopSpeaking()
+                    }
+                    showToast(
+                      next
+                        ? 'Voice mode enabled. Tap the mic to speak and hear replies aloud.'
+                        : 'Voice mode turned off.',
+                      'info'
+                    )
+                  }}
+                  aria-pressed={voiceMode}
+                  aria-label="Toggle Voice Mode"
+                  className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                    voiceMode
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  title="Hands-free Voice Mode (auto-submit speech & read replies aloud)"
                 >
-                  <span className="w-3 h-3 rounded-xs bg-white" />
+                  <Volume2 className="w-4 h-4 shrink-0" />
                 </button>
-              ) : (
                 <button
-                  type="submit"
-                  disabled={!inputValue.trim()}
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 disabled:hover:bg-indigo-600 transition-colors shadow-2xs cursor-pointer shrink-0"
-                  aria-label="Send message"
+                  type="button"
+                  onClick={() => (isListening ? stopListening() : startListening())}
+                  disabled={isLoading}
+                  aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                  title={isListening ? 'Stop listening' : 'Speak your question'}
+                  className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
+                    isListening
+                      ? 'bg-rose-600 hover:bg-rose-700 border-rose-600 text-white animate-pulse'
+                      : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 text-slate-600 hover:text-indigo-700'
+                  }`}
                 >
-                  <Send className="w-4 h-4" />
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                 </button>
-              )}
+                {isLoading ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-900 text-white transition-colors shadow-2xs cursor-pointer shrink-0"
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-xs bg-white" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!inputValue.trim()}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 disabled:hover:bg-indigo-600 transition-colors shadow-2xs cursor-pointer shrink-0"
+                    aria-label="Send message"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
             <div className="hidden sm:flex px-3 pt-1.5 pb-0.5 items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1">
