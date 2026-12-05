@@ -57,6 +57,7 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
                 )
                 if mcp_result:
                     answer, mcp_details = mcp_result
+                    is_pending = bool(mcp_details.get("pending_approval"))
                     return AgentRunResponse(
                         success=True,
                         data=AgentRunData(
@@ -73,12 +74,19 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
                                 {
                                     "step": "mcp_tool",
                                     "label": f"{mcp_details['server_name']} · {mcp_details['tool_name']}",
-                                    "status": "passed",
-                                    "detail": "Remote MCP tool executed successfully.",
+                                    "status": "pending" if is_pending else "passed",
+                                    "detail": (
+                                        "Write action paused for human approval."
+                                        if is_pending
+                                        else "Remote MCP tool executed successfully."
+                                    ),
                                 },
                             ],
                             citations=[],
                             iterations=1,
+                            pending_approval=is_pending,
+                            approval_token=mcp_details.get("approval_token"),
+                            mcp_approval_payload=mcp_details.get("mcp_approval_payload"),
                         ),
                     )
             except Exception:
@@ -231,11 +239,16 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
                     steps[-1] = mcp_router_done
                     yield _sse("step", mcp_router_done)
                     answer, mcp_details = mcp_result
+                    is_pending = bool(mcp_details.get("pending_approval"))
                     mcp_step = {
                         "step": "mcp_tool",
                         "label": f"{mcp_details['server_name']} · {mcp_details['tool_name']}",
-                        "status": "passed",
-                        "detail": "Remote MCP tool executed successfully.",
+                        "status": "pending" if is_pending else "passed",
+                        "detail": (
+                            "Write action paused for human approval."
+                            if is_pending
+                            else "Remote MCP tool executed successfully."
+                        ),
                     }
                     steps.append(mcp_step)
                     yield _sse("step", mcp_step)
@@ -248,9 +261,10 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
                         "agent_steps": steps,
                         "citations": [],
                         "iterations": 1,
-                        "pending_approval": False,
-                        "approval_token": None,
+                        "pending_approval": is_pending,
+                        "approval_token": mcp_details.get("approval_token"),
                         "draft_payload": None,
+                        "mcp_approval_payload": mcp_details.get("mcp_approval_payload"),
                         "artifact_payload": None,
                         "model": settings.gemini_model,
                         "grounded": False,

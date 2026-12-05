@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import socket
+import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -20,6 +21,107 @@ from app.schemas.chat import ChatMessage
 from app.services.llm import call_gemini_api
 
 logger = logging.getLogger(__name__)
+
+
+_READ_ONLY_PREFIXES = frozenset({
+    "get",
+    "list",
+    "read",
+    "fetch",
+    "search",
+    "find",
+    "query",
+    "lookup",
+    "view",
+    "show",
+    "describe",
+    "inspect",
+    "check",
+    "count",
+    "status",
+    "who",
+    "whoami",
+})
+
+_WRITE_ACTION_VERBS = frozenset({
+    "create",
+    "update",
+    "delete",
+    "remove",
+    "post",
+    "send",
+    "add",
+    "edit",
+    "modify",
+    "patch",
+    "put",
+    "write",
+    "set",
+    "assign",
+    "unassign",
+    "close",
+    "reopen",
+    "merge",
+    "comment",
+    "reply",
+    "archive",
+    "unarchive",
+    "publish",
+    "invite",
+    "revoke",
+    "approve",
+    "reject",
+    "transition",
+    "move",
+    "link",
+    "unlink",
+    "upload",
+    "push",
+    "append",
+    "insert",
+    "submit",
+    "fork",
+    "trigger",
+    "run",
+    "execute",
+    "cancel",
+    "dismiss",
+})
+
+
+def is_write_mcp_tool(tool_name: str, description: str = "") -> bool:
+    """Return True when an MCP tool appears to mutate external state."""
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", (tool_name or "").strip()).lower()
+    tokens = [tok for tok in re.split(r"[-_./\s]+", normalized) if tok]
+    if not tokens:
+        return False
+
+    if tokens[0] in _READ_ONLY_PREFIXES:
+        return False
+
+    if any(tok in _WRITE_ACTION_VERBS for tok in tokens):
+        return True
+
+    desc_lower = (description or "").strip().lower()
+    return any(
+        phrase in desc_lower
+        for phrase in (
+            "creates ",
+            "create a ",
+            "create an ",
+            "updates ",
+            "update a ",
+            "deletes ",
+            "delete a ",
+            "posts ",
+            "post a ",
+            "sends ",
+            "send a ",
+            "modifies ",
+            "adds a ",
+            "removes ",
+        )
+    )
 
 
 async def _validate_remote_mcp_url(server_url: str) -> None:
@@ -268,6 +370,33 @@ def select_and_execute_mcp_tool(
         logger.warning("MCP selector returned arguments that do not match the discovered input schema")
         return None
 
+    if is_write_mcp_tool(tool_name, str(selected_tool.get("description") or "")):
+        approval_token = str(uuid.uuid4())
+        server_name = server.get("name", "MCP Server")
+        mcp_approval_payload = {
+            "approval_token": approval_token,
+            "server_id": server_id,
+            "server_name": server_name,
+            "provider": server.get("provider", "custom"),
+            "tool_name": tool_name,
+            "tool_description": str(selected_tool.get("description") or ""),
+            "arguments": arguments,
+            "input_schema": input_schema,
+        }
+        answer = (
+            f"I've prepared the **{server_name}** action **`{tool_name}`** for your approval. "
+            "Review or edit the parameters below and click **Approve & Execute** to run it."
+        )
+        return answer, {
+            "pending_approval": True,
+            "approval_token": approval_token,
+            "mcp_approval_payload": mcp_approval_payload,
+            "server_id": server_id,
+            "server_name": server_name,
+            "tool_name": tool_name,
+            "arguments": arguments,
+        }
+
     tool_output = call_remote_tool(
         server_url=server["server_url"],
         transport=server.get("transport", "streamable_http"),
@@ -292,6 +421,7 @@ def select_and_execute_mcp_tool(
     )
 
     return answer, {
+        "pending_approval": False,
         "server_id": server_id,
         "server_name": server.get("name", "MCP Server"),
         "tool_name": tool_name,

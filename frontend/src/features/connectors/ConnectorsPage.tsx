@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
-  ChevronDown, ChevronRight, Loader2,
+  ArrowRight, ChevronDown, ChevronRight, Loader2, Lock,
   Plug, Plus, RefreshCw, Server, Trash2, Wrench, X,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
@@ -67,7 +68,8 @@ function ConnectorIcon({ provider, serverUrl, name }: { provider: string; server
 }
 
 export function ConnectorsPage() {
-  const { user, accessToken } = useAuth()
+  const { user, accessToken, logout } = useAuth()
+  const navigate = useNavigate()
   const { showToast } = useToast()
   const [error, setError] = useState<string | null>(null)
   const [servers, setServers] = useState<McpServer[]>([])
@@ -84,6 +86,8 @@ export function ConnectorsPage() {
   const [expandedTools, setExpandedTools] = useState<string[]>([])
 
   const canManage = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'MANAGER'
+  const isDemoWorkspace = Boolean(user?.email?.toLowerCase().endsWith('@workmesh.test'))
+  const canEditConnectors = canManage && !isDemoWorkspace
   const headers = useMemo(() => ({ Authorization: `Bearer ${accessToken ?? ''}` }), [accessToken])
 
   const loadServers = useCallback(async () => {
@@ -276,9 +280,10 @@ export function ConnectorsPage() {
           {canManage && (
             <button
               type="button"
+              disabled={!canEditConnectors}
               onClick={() => openCreate('custom')}
               aria-label="Add MCP Server"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="sm:hidden">Add MCP</span>
@@ -286,6 +291,31 @@ export function ConnectorsPage() {
             </button>
           )}
         </div>
+
+        {isDemoWorkspace && (
+          <div
+            data-testid="demo-connectors-banner"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 text-xs text-amber-900"
+          >
+            <div className="flex items-start sm:items-center gap-2.5">
+              <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+              <p className="leading-relaxed">
+                Connectors are view-only in the shared demo workspace so personal accounts are never exposed or modified by other visitors. Create your own workspace to connect GitHub, Slack, Notion, Atlassian, or custom MCP servers.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                logout()
+                navigate('/signup')
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer shrink-0"
+            >
+              <span>Create Your Own Workspace</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {error && <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-medium text-rose-700 break-words">{error}</div>}
 
@@ -303,7 +333,7 @@ export function ConnectorsPage() {
                   className="w-full sm:w-64 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 placeholder:text-slate-400"
                 />
               </div>
-              <div className="divide-y divide-slate-100">
+              <div className={`divide-y divide-slate-100 ${isDemoWorkspace ? 'opacity-50 select-none' : ''}`}>
                 {PROVIDERS.filter((p) =>
                   p.id !== 'custom' &&
                   `${p.label} ${p.description}`.toLowerCase().includes(providerSearch.toLowerCase().trim())
@@ -341,7 +371,7 @@ export function ConnectorsPage() {
                         {connectedServer ? (
                           <button
                             type="button"
-                            disabled={!canManage || busyId === connectedServer.id}
+                            disabled={!canEditConnectors || busyId === connectedServer.id}
                             onClick={() => void deleteServer(connectedServer)}
                             aria-label={`Disconnect ${provider.label}`}
                             title={`Disconnect ${provider.label}`}
@@ -359,7 +389,7 @@ export function ConnectorsPage() {
                         ) : (
                           <button
                             type="button"
-                            disabled={!canManage || Boolean(connectingProvider)}
+                            disabled={!canEditConnectors || Boolean(connectingProvider)}
                             onClick={() => void handleProviderClick(provider.id)}
                             aria-label={provider.id === 'custom' ? 'Add Custom MCP' : `Connect ${provider.label}`}
                             title={provider.id === 'custom' ? 'Add Custom MCP' : `Connect ${provider.label}`}
@@ -383,7 +413,7 @@ export function ConnectorsPage() {
                 })}
               </div>
             </div>
-            {!canManage && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">Read-only access: only Admins and Managers can add, edit, discover, enable or remove company MCP servers.</p>}
+            {!isDemoWorkspace && !canManage && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">Read-only access: only Admins and Managers can add, edit, discover, enable or remove company MCP servers.</p>}
             {serversLoading ? <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="w-4 h-4 animate-spin text-indigo-600" />Loading MCP servers...</div> :
               servers.length === 0 ? <div className="bg-white border border-dashed border-slate-300 rounded-2xl py-12 text-center"><Server className="w-8 h-8 text-slate-300 mx-auto" /><p className="text-sm font-semibold text-slate-700 mt-3">No MCP servers connected</p><p className="text-xs text-slate-500 mt-1">Click a provider above to authorize and discover its live tools for Assistant.</p></div> :
               <div className="space-y-3">
@@ -399,8 +429,8 @@ export function ConnectorsPage() {
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[11px] text-slate-500"><span>{server.transport === 'sse' ? 'SSE' : 'Streamable HTTP'}</span><span>{server.hasAuthToken ? 'Token / OAuth configured' : 'No token'}</span><span>{server.discoveredTools.length} discovered tools</span>{server.lastDiscoveredAt && <span>Discovered {new Date(server.lastDiscoveredAt).toLocaleString()}</span>}</div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" onClick={() => void discoverTools(server)} disabled={!canManage || busyId === server.id} className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${busyId === server.id ? 'animate-spin' : ''}`} />Discover Tools</button>
-                          {canManage && <><button type="button" onClick={() => openEdit(server)} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">Edit</button><button type="button" onClick={() => void toggleServer(server)} disabled={busyId === server.id} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{server.isActive ? 'Disable' : 'Enable'}</button><button type="button" aria-label={`Delete ${server.name}`} onClick={() => void deleteServer(server)} disabled={busyId === server.id} className="p-2 text-rose-600 border border-rose-100 rounded-lg hover:bg-rose-50 disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" /></button></>}
+                          <button type="button" onClick={() => void discoverTools(server)} disabled={!canEditConnectors || busyId === server.id} className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${busyId === server.id ? 'animate-spin' : ''}`} />Discover Tools</button>
+                          {canEditConnectors && <><button type="button" onClick={() => openEdit(server)} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">Edit</button><button type="button" onClick={() => void toggleServer(server)} disabled={busyId === server.id} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{server.isActive ? 'Disable' : 'Enable'}</button><button type="button" aria-label={`Delete ${server.name}`} onClick={() => void deleteServer(server)} disabled={busyId === server.id} className="p-2 text-rose-600 border border-rose-100 rounded-lg hover:bg-rose-50 disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" /></button></>}
                         </div>
                       </div>
                       <button type="button" onClick={() => setExpandedTools((prev) => expanded ? prev.filter((id) => id !== server.id) : [...prev, server.id])} className="inline-flex items-center gap-1.5 mt-4 text-xs font-semibold text-slate-600 hover:text-indigo-700">{expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}Discovered tools ({server.discoveredTools.length})</button>

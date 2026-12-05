@@ -130,3 +130,67 @@ def test_remote_mcp_url_rejects_non_https_and_non_public_addresses(server_url):
 
 def test_remote_mcp_url_accepts_public_https_ip():
     asyncio.run(mcp_client._validate_remote_mcp_url("https://8.8.8.8/mcp"))
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "expected"),
+    [
+        ("search_repositories", False),
+        ("list_issues", False),
+        ("get_file_contents", False),
+        ("slack_list_channels", False),
+        ("create_issue", True),
+        ("slack_post_message", True),
+        ("update_issue", True),
+        ("delete_file", True),
+        ("add_issue_comment", True),
+    ],
+)
+def test_is_write_mcp_tool_classification(tool_name, expected):
+    assert mcp_client.is_write_mcp_tool(tool_name) is expected
+
+
+def test_select_and_execute_mcp_tool_pauses_for_write_tool(monkeypatch):
+    llm = Mock(
+        return_value=(
+            '{"use_mcp": true, "server_id": "srv-1", "tool_name": "create_issue", '
+            '"arguments": {"title": "Fix login", "body": "Details"}}'
+        )
+    )
+    monkeypatch.setattr(mcp_client, "call_gemini_api", llm)
+    remote_call = Mock()
+    monkeypatch.setattr(mcp_client, "call_remote_tool", remote_call)
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Create a GitHub issue for login",
+        [
+            {
+                "id": "srv-1",
+                "name": "Engineering GitHub",
+                "provider": "github",
+                "server_url": "https://api.githubcopilot.com/mcp/",
+                "transport": "streamable_http",
+                "is_active": True,
+                "discovered_tools": [
+                    {
+                        "name": "create_issue",
+                        "description": "Create a new GitHub issue",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+                            "required": ["title"],
+                        },
+                    }
+                ],
+            }
+        ],
+    )
+
+    assert result is not None
+    answer, details = result
+    assert "approval" in answer.lower()
+    assert details["pending_approval"] is True
+    assert details["approval_token"]
+    assert details["mcp_approval_payload"]["tool_name"] == "create_issue"
+    assert details["mcp_approval_payload"]["arguments"] == {"title": "Fix login", "body": "Details"}
+    remote_call.assert_not_called()
