@@ -292,18 +292,34 @@ def select_and_execute_mcp_tool(
         sid = srv.get("id")
         if not sid or not srv.get("is_active", True):
             continue
+        tool_permissions = srv.get("tool_permissions") or {}
+        if not isinstance(tool_permissions, dict):
+            tool_permissions = {}
         server_by_id[sid] = srv
         allowed_tools[sid] = set()
         for tool in srv.get("discovered_tools") or []:
             if isinstance(tool, dict) and isinstance(tool.get("name"), str):
-                allowed_tools[sid].add(tool["name"])
+                tname = tool["name"]
+                if tool_permissions.get(tname) == "deny":
+                    continue
+                allowed_tools[sid].add(tname)
+                input_schema = tool.get("input_schema") or {}
+                compact_schema = {}
+                if isinstance(input_schema, dict):
+                    if isinstance(input_schema.get("required"), list):
+                        compact_schema["required"] = input_schema["required"]
+                    if isinstance(input_schema.get("properties"), dict):
+                        compact_schema["properties"] = {
+                            k: (v.get("type", "string") if isinstance(v, dict) else "string")
+                            for k, v in input_schema["properties"].items()
+                        }
                 tool_catalog.append(
                     {
                         "server_id": sid,
                         "server_name": srv.get("name", "MCP Server"),
-                        "tool_name": tool["name"],
-                        "description": tool.get("description", ""),
-                        "input_schema": tool.get("input_schema", {}),
+                        "tool_name": tname,
+                        "description": str(tool.get("description", ""))[:160],
+                        "input_schema": compact_schema,
                     }
                 )
 
@@ -321,9 +337,12 @@ def select_and_execute_mcp_tool(
     selector_prompt = (
         "You are an MCP tool router. Given the user's request and the list of connected remote MCP tools, "
         "decide whether one of these external MCP tools should be called.\n"
+        "If the user mentions an external service (e.g. GitHub, Slack, Notion, Jira, Confluence, or any connected MCP server) "
+        "or asks about repositories, issues, PRs, channels, or external projects, select the matching MCP tool "
+        '(e.g. search_repositories, get_file_contents, list_issues, etc.).\n'
         'Respond ONLY with valid JSON: {"use_mcp": true, "server_id": "...", "tool_name": "...", "arguments": {...}} '
-        'or {"use_mcp": false} if the request is about internal company documents, greetings, or office drafting.\n\n'
-        f"Available MCP Tools:\n{json.dumps(tool_catalog[:30], indent=2)}\n\n"
+        'or {"use_mcp": false} only if the request is purely about internal company HR/policy documents, greetings, or office drafting.\n\n'
+        f"Available MCP Tools:\n{json.dumps(tool_catalog[:100], indent=2)}\n\n"
         f"Recent conversation:\n{json.dumps([m.model_dump() for m in history_messages], ensure_ascii=False)}\n\n"
         f"User Request: {query}"
     )
@@ -370,7 +389,20 @@ def select_and_execute_mcp_tool(
         logger.warning("MCP selector returned arguments that do not match the discovered input schema")
         return None
 
-    if is_write_mcp_tool(tool_name, str(selected_tool.get("description") or "")):
+    server_permissions = server.get("tool_permissions") or {}
+    explicit_perm = (
+        server_permissions.get(tool_name) if isinstance(server_permissions, dict) else None
+    )
+    if explicit_perm == "deny":
+        logger.info("MCP tool '%s' denied by workspace permissions", tool_name)
+        return None
+
+    requires_approval = explicit_perm == "ask" or (
+        explicit_perm != "auto"
+        and is_write_mcp_tool(tool_name, str(selected_tool.get("description") or ""))
+    )
+
+    if requires_approval:
         approval_token = str(uuid.uuid4())
         server_name = server.get("name", "MCP Server")
         mcp_approval_payload = {

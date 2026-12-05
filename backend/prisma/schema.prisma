@@ -259,6 +259,7 @@ model McpServer {
   transport        String    @default("streamable_http")
   authToken        String?
   discoveredTools  Json      @default("[]")
+  toolPermissions  Json      @default("{}")
   isActive         Boolean   @default(true)
   lastDiscoveredAt DateTime?
   createdAt        DateTime  @default(now())

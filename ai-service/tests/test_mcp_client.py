@@ -194,3 +194,57 @@ def test_select_and_execute_mcp_tool_pauses_for_write_tool(monkeypatch):
     assert details["mcp_approval_payload"]["tool_name"] == "create_issue"
     assert details["mcp_approval_payload"]["arguments"] == {"title": "Fix login", "body": "Details"}
     remote_call.assert_not_called()
+
+
+def test_select_and_execute_mcp_tool_respects_tool_permissions(monkeypatch):
+    # 1. Explicit "auto" overrides write-tool pause
+    llm = Mock(
+        return_value='{"use_mcp": true, "server_id": "srv-1", "tool_name": "create_issue", "arguments": {"title": "Auto"}}'
+    )
+    monkeypatch.setattr(mcp_client, "call_gemini_api", llm)
+    remote_call = Mock(return_value='{"number": 7}')
+    monkeypatch.setattr(mcp_client, "call_remote_tool", remote_call)
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Create an issue",
+        [
+            {
+                "id": "srv-1",
+                "name": "Engineering GitHub",
+                "server_url": "https://api.githubcopilot.com/mcp/",
+                "transport": "streamable_http",
+                "is_active": True,
+                "tool_permissions": {"create_issue": "auto"},
+                "discovered_tools": [
+                    {
+                        "name": "create_issue",
+                        "description": "Create issue",
+                        "input_schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
+                    }
+                ],
+            }
+        ],
+    )
+    assert result is not None
+    assert result[1]["pending_approval"] is False
+    remote_call.assert_called_once()
+
+    # 2. Explicit "deny" removes all denied tools so selector is not even invoked
+    llm_deny = Mock()
+    monkeypatch.setattr(mcp_client, "call_gemini_api", llm_deny)
+    denied = mcp_client.select_and_execute_mcp_tool(
+        "Create an issue",
+        [
+            {
+                "id": "srv-1",
+                "name": "Engineering GitHub",
+                "server_url": "https://api.githubcopilot.com/mcp/",
+                "transport": "streamable_http",
+                "is_active": True,
+                "tool_permissions": {"create_issue": "deny"},
+                "discovered_tools": [{"name": "create_issue", "description": "Create issue"}],
+            }
+        ],
+    )
+    assert denied is None
+    llm_deny.assert_not_called()

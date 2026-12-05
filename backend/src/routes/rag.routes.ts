@@ -43,6 +43,7 @@ const ragChatRequestSchema = z.object({
   document_ids: z.array(z.string().min(1)).optional(),
   mode: z.enum(['agent', 'rag']).optional().default('agent'),
   memory_enabled: z.boolean().optional().default(true),
+  mcp_server_ids: z.array(z.string().min(1)).optional(),
 })
 
 /**
@@ -288,7 +289,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     return
   }
 
-  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled } = parseResult.data
+  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled, mcp_server_ids } = parseResult.data
 
   let activeThreadId = thread_id
   let historyToSend = chat_history
@@ -397,7 +398,11 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
 
     if (mode === 'agent') {
       const activeMcpRows = await (prisma.mcpServer?.findMany({
-        where: { companyId, isActive: true },
+        where: {
+          companyId,
+          isActive: true,
+          ...(mcp_server_ids !== undefined ? { id: { in: mcp_server_ids } } : {}),
+        },
         select: {
           id: true,
           name: true,
@@ -406,6 +411,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
           transport: true,
           authToken: true,
           discoveredTools: true,
+          toolPermissions: true,
         },
       }) ?? Promise.resolve([])).catch(() => [])
 
@@ -419,6 +425,10 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         discovered_tools: Array.isArray(s.discoveredTools)
           ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
           : [],
+        tool_permissions:
+          s.toolPermissions && typeof s.toolPermissions === 'object' && !Array.isArray(s.toolPermissions)
+            ? (s.toolPermissions as Record<string, string>)
+            : {},
       }))
 
       const agentResult = await runSupervisorAgent({
@@ -500,10 +510,14 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       }
     } else {
       const activeMcpRows = await (prisma.mcpServer?.findMany({
-        where: { companyId, isActive: true },
+        where: {
+          companyId,
+          isActive: true,
+          ...(mcp_server_ids !== undefined ? { id: { in: mcp_server_ids } } : {}),
+        },
         select: {
           id: true, name: true, provider: true, serverUrl: true,
-          transport: true, authToken: true, discoveredTools: true,
+          transport: true, authToken: true, discoveredTools: true, toolPermissions: true,
         },
       }) ?? Promise.resolve([])).catch(() => [])
       const mcpServers = activeMcpRows.map((s) => ({
@@ -516,6 +530,10 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         discovered_tools: Array.isArray(s.discoveredTools)
           ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
           : [],
+        tool_permissions:
+          s.toolPermissions && typeof s.toolPermissions === 'object' && !Array.isArray(s.toolPermissions)
+            ? (s.toolPermissions as Record<string, string>)
+            : {},
       }))
 
       const ragResult = await sendRagChat({
@@ -687,7 +705,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     return
   }
 
-  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled } = parseResult.data
+  const { query, thread_id, top_k, threshold, chat_history, document_ids, mode, memory_enabled, mcp_server_ids } = parseResult.data
   let activeThreadId = thread_id
   let historyToSend = chat_history
 
@@ -753,7 +771,11 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
       : `${env.AI_SERVICE_URL}/api/v1/chat/stream`
 
   const activeMcpRows = await (prisma.mcpServer?.findMany({
-    where: { companyId, isActive: true },
+    where: {
+      companyId,
+      isActive: true,
+      ...(mcp_server_ids !== undefined ? { id: { in: mcp_server_ids } } : {}),
+    },
     select: {
       id: true,
       name: true,
@@ -762,6 +784,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
       transport: true,
       authToken: true,
       discoveredTools: true,
+      toolPermissions: true,
     },
   }) ?? Promise.resolve([])).catch(() => [])
 
@@ -775,6 +798,10 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     discovered_tools: Array.isArray(s.discoveredTools)
       ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
       : [],
+    tool_permissions:
+      s.toolPermissions && typeof s.toolPermissions === 'object' && !Array.isArray(s.toolPermissions)
+        ? (s.toolPermissions as Record<string, string>)
+        : {},
   }))
 
   const payload =
