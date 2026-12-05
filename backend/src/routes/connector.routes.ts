@@ -70,16 +70,18 @@ const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
 }
 
 function resolvePublicBackendUrl(req: Request): string {
-  if (env.PUBLIC_BACKEND_URL) {
-    return env.PUBLIC_BACKEND_URL.replace(/\/+$/, '')
+  const configured = env.PUBLIC_BACKEND_URL?.trim()
+  if (configured) {
+    return configured.replace(/\/+$/, '')
   }
   const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() || req.protocol
   return `${proto}://${req.get('host')}`
 }
 
 function resolveFrontendUrl(): string {
-  if (env.FRONTEND_URL) {
-    return env.FRONTEND_URL.replace(/\/+$/, '')
+  const configured = env.FRONTEND_URL?.trim()
+  if (configured) {
+    return configured.replace(/\/+$/, '')
   }
   const firstOrigin = env.CORS_ORIGINS.split(',')[0]?.trim() || 'http://localhost:5173'
   return firstOrigin.replace(/\/+$/, '')
@@ -126,7 +128,9 @@ connectorRouter.get(
     }
 
     const redirectBase = statePayload.frontendOrigin || fallbackFrontend
-    const { clientId, clientSecret } = config.getCreds()
+    const rawCreds = config.getCreds()
+    const clientId = rawCreds.clientId?.trim()
+    const clientSecret = rawCreds.clientSecret?.trim()
     if (!clientId || !clientSecret) {
       res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent(`${config.label} OAuth is not configured on the server.`)}`)
       return
@@ -256,7 +260,9 @@ connectorRouter.get(
       return
     }
 
-    const { clientId, clientSecret } = config.getCreds()
+    const rawCreds = config.getCreds()
+    const clientId = rawCreds.clientId?.trim()
+    const clientSecret = rawCreds.clientSecret?.trim()
     if (!clientId || !clientSecret) {
       res.status(503).json({
         error: {

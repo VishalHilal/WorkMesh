@@ -217,6 +217,7 @@ emailRouter.get('/pending', async (req: Request, res: Response, next: NextFuncti
       take: 10,
       select: {
         id: true,
+        userId: true,
         approvalToken: true,
         to: true,
         subject: true,
@@ -250,6 +251,7 @@ emailRouter.get('/outbox', async (req: Request, res: Response, next: NextFunctio
       take: 50,
       select: {
         id: true,
+        userId: true,
         approvalToken: true,
         to: true,
         subject: true,
@@ -265,6 +267,61 @@ emailRouter.get('/outbox', async (req: Request, res: Response, next: NextFunctio
       success: true,
       data: items,
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * DELETE /api/v1/agents/email/outbox/:id
+ * Delete an outbox entry (allowed for the draft creator or ADMIN / SUPER_ADMIN).
+ */
+emailRouter.delete('/outbox/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const userId = req.user!.userId
+    const role = req.user!.role
+    const id = req.params.id as string
+
+    const existing = await prisma.emailDraft.findFirst({
+      where: { id, companyId },
+      select: { id: true, userId: true, subject: true, to: true },
+    })
+
+    if (!existing) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: 'Outbox email not found.' },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const isOwner = existing.userId === userId
+    const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN'
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Only the sender or an Admin/Super Admin can delete this outbox email.',
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    await prisma.emailDraft.delete({ where: { id: existing.id } })
+
+    recordAuditEvent({
+      companyId,
+      userId,
+      action: 'EMAIL_OUTBOX_DELETED',
+      entityType: 'EmailDraft',
+      entityId: existing.id,
+      details: { to: existing.to, subject: existing.subject },
+      ipAddress: req.ip ?? null,
+    }).catch(() => {})
+
+    res.status(200).json({ success: true })
   } catch (err) {
     next(err)
   }
