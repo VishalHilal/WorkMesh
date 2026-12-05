@@ -1070,7 +1070,8 @@ ragRouter.get('/analytics/quality', async (req: Request, res: Response, next: Ne
               title: true,
               user: {
                 select: {
-                  name: true,
+                  firstName: true,
+                  lastName: true,
                   email: true,
                 },
               },
@@ -1094,7 +1095,10 @@ ragRouter.get('/analytics/quality', async (req: Request, res: Response, next: Ne
           id: row.id,
           threadId: row.threadId,
           threadTitle: row.thread?.title ?? 'Conversation',
-          userName: row.thread?.user?.name || row.thread?.user?.email || 'Employee',
+          userName:
+            `${row.thread?.user?.firstName ?? ''} ${row.thread?.user?.lastName ?? ''}`.trim() ||
+            row.thread?.user?.email ||
+            'Employee',
           contentPreview: row.content.slice(0, 140),
           feedbackAt: row.feedbackAt,
         })),

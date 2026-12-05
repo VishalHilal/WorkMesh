@@ -65,6 +65,7 @@ describe('ConnectorsPage', () => {
       </MemoryRouter>
     )
 
+    fireEvent.click(screen.getByRole('button', { name: /Settings/i }))
     fireEvent.click(screen.getByRole('button', { name: /Email Outbox/i }))
     await waitFor(() => {
       expect(screen.getByText('Q2 Policy Update')).toBeInTheDocument()
@@ -220,4 +221,46 @@ describe('ConnectorsPage', () => {
     expect(screen.queryByRole('button', { name: /Add MCP Server/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /GitHub Repositories/i })).toBeDisabled()
   })
- })
+
+  it('starts 1-click OAuth flow when clicking a configured OAuth provider card', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === '/api/v1/connectors/oauth/providers') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ success: true, data: { github: true } }),
+        })
+      }
+      if (url === '/api/v1/connectors/oauth/github/start') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { authUrl: 'https://github.com/login/oauth/authorize?client_id=test' },
+          }),
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ success: true, data: [] }) })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <MemoryRouter>
+        <ConnectorsPage />
+      </MemoryRouter>
+    )
+
+    const githubCard = await screen.findByRole('button', { name: /GitHub/i })
+    await waitFor(() => {
+      expect(githubCard).toHaveTextContent(/Connect/i)
+    })
+
+    fireEvent.click(githubCard)
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/connectors/oauth/github/start',
+        expect.objectContaining({ headers: expect.any(Object) })
+      )
+    })
+  })
+})
