@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from app.agents.graph import run_agent_workflow
 from app.services.guardrails import (
+    CREDENTIAL_WARNING_MESSAGE,
     MAX_QUERY_LENGTH,
     SAFE_REFUSAL_MESSAGE,
     redact_sensitive_output,
@@ -107,3 +108,25 @@ def test_agent_workflow_blocks_injection_and_redacts_pii() -> None:
         )
     assert "123-45-6789" not in redacted_res["answer"]
     assert "[REDACTED_SSN]" in redacted_res["answer"]
+
+
+def test_blocks_raw_secret_and_credential_inputs() -> None:
+    """validate_user_input intercepts raw API keys/tokens/SSNs with a security warning."""
+    secret_inputs = [
+        "API_KEY=ANNK87777DFDweijweiweiw",
+        "Here is my token: AIzaSyDummyTestKey123456789012345",
+        "My SSN is 123-45-6789",
+    ]
+    for text in secret_inputs:
+        res = validate_user_input(text)
+        assert res.allowed is False
+        assert res.user_message == CREDENTIAL_WARNING_MESSAGE
+
+    with patch("app.agents.graph.compiled_agent_graph") as graph_mock:
+        workflow_res = run_agent_workflow(
+            company_id="comp_1",
+            query="API_KEY=ANNK87777DFDweijweiweiw",
+        )
+    assert workflow_res["answer"] == CREDENTIAL_WARNING_MESSAGE
+    assert workflow_res["agent_path"] == ["guardrail"]
+    graph_mock.invoke.assert_not_called()

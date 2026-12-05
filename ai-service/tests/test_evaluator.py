@@ -79,3 +79,20 @@ def test_evaluate_dataset_aggregates_golden_fixtures() -> None:
     assert summary.mean_relevance == 0.85
     assert summary.mean_citation_recall == 1.0
     assert summary.passed is True
+
+
+def test_multi_situation_eval_dataset_guardrails_and_structure() -> None:
+    """multi_eval_dataset.json covers all 4 categories and passes guardrail checks."""
+    from scripts.run_evals import run_guardrail_evals
+
+    fixture_path = (
+        Path(__file__).resolve().parent / "fixtures" / "multi_eval_dataset.json"
+    )
+    cases = json.loads(fixture_path.read_text(encoding="utf-8"))
+    categories = {c["category"] for c in cases}
+    assert categories == {"grounded_qa", "routing", "guardrails", "out_of_scope"}
+
+    guard_cases = [c for c in cases if c["category"] == "guardrails"]
+    passed, total = run_guardrail_evals(guard_cases)
+    assert passed == total
+
