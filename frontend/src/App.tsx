@@ -23,7 +23,10 @@ import {
   Mail,
   Send,
   FolderOpen,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react'
+import type { RagQualityMetrics } from './features/rag/types'
 import './App.css'
 
 interface RecentDocItem {
@@ -86,6 +89,7 @@ function DashboardShell() {
   const { user, accessToken } = useAuth()
   const navigate = useNavigate()
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
+  const canViewQuality = isAdmin || user?.role === 'MANAGER'
   const rawFirst = user?.firstName?.trim() ?? ''
   const displayName = rawFirst && !GENERIC_NAMES.has(rawFirst.toLowerCase()) ? rawFirst : ''
 
@@ -94,6 +98,7 @@ function DashboardShell() {
   const [pendingDrafts, setPendingDrafts] = useState<PendingDraftItem[]>([])
   const [recentThreads, setRecentThreads] = useState<RecentThreadItem[]>([])
   const [recentAudits, setRecentAudits] = useState<RecentAuditItem[]>([])
+  const [qualityMetrics, setQualityMetrics] = useState<RagQualityMetrics | null>(null)
 
   useEffect(() => {
     if (!accessToken) return
@@ -133,14 +138,29 @@ function DashboardShell() {
           .then((r) => (r && r.ok ? r.json() : null))
           .catch(() => null)
       )
+    } else {
+      requests.push(Promise.resolve(null))
     }
 
-    Promise.all(requests).then(([docsRes, draftsRes, threadsRes, auditsRes]) => {
+    if (canViewQuality) {
+      requests.push(
+        Promise.resolve(
+          fetch(apiUrl('/api/v1/rag/analytics/quality'), {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          })
+        )
+          .then((r) => (r && r.ok ? r.json() : null))
+          .catch(() => null)
+      )
+    }
+
+    Promise.all(requests).then(([docsRes, draftsRes, threadsRes, auditsRes, qualityRes]) => {
       if (cancelled) return
       const docsBody = docsRes as { data?: RecentDocItem[] } | null
       const draftsBody = draftsRes as { data?: PendingDraftItem[] } | null
       const threadsBody = threadsRes as { data?: RecentThreadItem[] } | null
       const auditsBody = auditsRes as { data?: RecentAuditItem[] } | null
+      const qualityBody = qualityRes as { data?: RagQualityMetrics } | null
 
       if (docsBody?.data && Array.isArray(docsBody.data)) {
         setRecentDocs(docsBody.data.slice(0, 4))
@@ -154,12 +174,15 @@ function DashboardShell() {
       if (auditsBody?.data && Array.isArray(auditsBody.data)) {
         setRecentAudits(auditsBody.data.slice(0, 5))
       }
+      if (qualityBody?.data) {
+        setQualityMetrics(qualityBody.data)
+      }
     })
 
     return () => {
       cancelled = true
     }
-  }, [accessToken, isAdmin])
+  }, [accessToken, isAdmin, canViewQuality])
 
   const handleHeroAsk = (e: FormEvent) => {
     e.preventDefault()
@@ -449,6 +472,63 @@ function DashboardShell() {
                 </ul>
               )}
             </section>
+
+            {/* AI Assistant Quality (Admin / Manager) */}
+            {canViewQuality && qualityMetrics && (
+              <section
+                data-testid="admin-quality-metrics-card"
+                className="bg-white rounded-2xl border border-indigo-100/80 shadow-2xs overflow-hidden"
+              >
+                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-600" />
+                    <h2 className="text-sm font-bold text-slate-900">AI Assistant Quality</h2>
+                  </div>
+                  <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">
+                    {qualityMetrics.helpfulRate !== null
+                      ? `${qualityMetrics.helpfulRate}% helpful`
+                      : 'No ratings yet'}
+                  </span>
+                </div>
+                <div className="px-5 py-4 space-y-3">
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-slate-50 border border-slate-100 py-2 px-1">
+                      <p className="text-sm font-bold text-slate-900">
+                        {qualityMetrics.totalAssistantMessages}
+                      </p>
+                      <p className="text-[10px] text-slate-500">Replies</p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 py-2 px-1">
+                      <p className="text-sm font-bold text-emerald-700 inline-flex items-center gap-1">
+                        <ThumbsUp className="w-3 h-3" />
+                        {qualityMetrics.thumbsUp}
+                      </p>
+                      <p className="text-[10px] text-emerald-700/80">Helpful</p>
+                    </div>
+                    <div className="rounded-xl bg-rose-50/70 border border-rose-100 py-2 px-1">
+                      <p className="text-sm font-bold text-rose-700 inline-flex items-center gap-1">
+                        <ThumbsDown className="w-3 h-3" />
+                        {qualityMetrics.thumbsDown}
+                      </p>
+                      <p className="text-[10px] text-rose-700/80">Needs review</p>
+                    </div>
+                  </div>
+                  {qualityMetrics.recentNegative.length > 0 && (
+                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Recent flagged replies
+                      </p>
+                      {qualityMetrics.recentNegative.slice(0, 2).map((item) => (
+                        <div key={item.id} className="text-[11px] text-slate-600 truncate">
+                          <span className="font-semibold text-slate-800">{item.threadTitle}:</span>{' '}
+                          {item.contentPreview}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
           </div>
         </div>
 

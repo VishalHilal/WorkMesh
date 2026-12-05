@@ -198,13 +198,24 @@ export function KnowledgeAssistantPage() {
 
       const loadedMessages: ChatMessage[] = (body.data.messages || []).map((m) => ({
         id: m.id,
+        persistedMessageId: m.id,
         role: m.role,
         content: m.content,
         citations: (m.citations as Citation[] | null) || undefined,
+        feedback: m.feedback ?? null,
+        feedbackAt: m.feedbackAt ?? null,
         timestamp: m.createdAt,
       }))
 
+      const nextFeedback: Record<string, 'up' | 'down' | undefined> = {}
+      for (const m of body.data.messages || []) {
+        if (m.feedback === 'up' || m.feedback === 'down') {
+          nextFeedback[m.id] = m.feedback
+        }
+      }
+
       setMessages(loadedMessages)
+      setFeedback(nextFeedback)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error loading conversation.')
     } finally {
@@ -445,6 +456,7 @@ export function KnowledgeAssistantPage() {
                   m.id === assistantId
                     ? {
                         ...m,
+                        ...(doneData.messageId ? { persistedMessageId: doneData.messageId } : {}),
                         content: doneData.answer ?? m.content,
                         citations: doneData.citations ?? [],
                         model: doneData.model,
@@ -492,7 +504,8 @@ export function KnowledgeAssistantPage() {
       }
 
       const assistantMsg: ChatMessage = {
-        id: `assistant-${crypto.randomUUID()}`,
+        id: result.data.messageId || `assistant-${crypto.randomUUID()}`,
+        ...(result.data.messageId ? { persistedMessageId: result.data.messageId } : {}),
         role: 'assistant',
         content: result.data.answer,
         citations: result.data.citations,
@@ -562,6 +575,39 @@ export function KnowledgeAssistantPage() {
       speak(lastMsg.id, lastMsg.content)
     }
   }, [isLoading, messages, voiceMode, speak])
+
+  const handleFeedback = async (message: ChatMessage, value: 'up' | 'down') => {
+    const previous = feedback[message.id]
+    const nextValue: 'up' | 'down' | null = previous === value ? null : value
+    setFeedback((prev) => ({
+      ...prev,
+      [message.id]: nextValue ?? undefined,
+    }))
+
+    const targetId =
+      message.persistedMessageId ?? (!message.id.startsWith('assistant-') ? message.id : undefined)
+    if (!targetId || !accessToken) return
+
+    try {
+      const res = await fetch(apiUrl(`/api/v1/rag/messages/${targetId}/feedback`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ feedback: nextValue }),
+      })
+      if (!res.ok) {
+        throw new Error('Failed to save feedback.')
+      }
+    } catch {
+      setFeedback((prev) => ({
+        ...prev,
+        [message.id]: previous,
+      }))
+      showToast('Could not save feedback. Please try again.', 'error')
+    }
+  }
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -1074,12 +1120,7 @@ export function KnowledgeAssistantPage() {
                         <span className="text-[10px] mr-1">Was this helpful?</span>
                         <button
                           type="button"
-                          onClick={() =>
-                            setFeedback((prev) => ({
-                              ...prev,
-                              [message.id]: prev[message.id] === 'up' ? undefined : 'up',
-                            }))
-                          }
+                          onClick={() => void handleFeedback(message, 'up')}
                           className={`p-1 rounded hover:bg-slate-200/60 transition-colors cursor-pointer ${
                             feedback[message.id] === 'up'
                               ? 'text-emerald-600 bg-emerald-50'
@@ -1091,12 +1132,7 @@ export function KnowledgeAssistantPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            setFeedback((prev) => ({
-                              ...prev,
-                              [message.id]: prev[message.id] === 'down' ? undefined : 'down',
-                            }))
-                          }
+                          onClick={() => void handleFeedback(message, 'down')}
                           className={`p-1 rounded hover:bg-slate-200/60 transition-colors cursor-pointer ${
                             feedback[message.id] === 'down'
                               ? 'text-rose-600 bg-rose-50'

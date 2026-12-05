@@ -21,6 +21,8 @@ interface MockThread {
     role: string
     content: string
     citations?: any
+    feedback?: string | null
+    feedbackAt?: Date | null
     createdAt: Date
   }>
 }
@@ -87,11 +89,13 @@ vi.mock('../src/lib/db.js', () => {
       threadMessage: {
         create: vi.fn().mockImplementation(async ({ data }: { data: any }) => {
           const msg = {
-            id: `msg_${Date.now()}`,
+            id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             threadId: data.threadId,
             role: data.role,
             content: data.content,
             citations: data.citations ?? null,
+            feedback: null,
+            feedbackAt: null,
             createdAt: new Date(),
           }
           const t = threadStore.find((x) => x.id === data.threadId)
@@ -99,6 +103,55 @@ vi.mock('../src/lib/db.js', () => {
             t.messages.push(msg)
           }
           return msg
+        }),
+        findFirst: vi.fn().mockImplementation(async ({ where }: { where: any }) => {
+          for (const t of threadStore) {
+            if (where.thread?.companyId && t.companyId !== where.thread.companyId) continue
+            if (where.thread?.userId && t.userId !== where.thread.userId) continue
+            const found = t.messages.find(
+              (m) => m.id === where.id && (!where.role || m.role === where.role)
+            )
+            if (found) return found
+          }
+          return null
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: any }) => {
+          for (const t of threadStore) {
+            const msg = t.messages.find((m) => m.id === where.id)
+            if (msg) {
+              msg.feedback = data.feedback ?? null
+              msg.feedbackAt = data.feedbackAt ?? null
+              return msg
+            }
+          }
+          return null
+        }),
+        count: vi.fn().mockImplementation(async ({ where }: { where: any }) => {
+          let total = 0
+          for (const t of threadStore) {
+            if (where.thread?.companyId && t.companyId !== where.thread.companyId) continue
+            for (const m of t.messages) {
+              if (where.role && m.role !== where.role) continue
+              if (where.feedback !== undefined && m.feedback !== where.feedback) continue
+              total += 1
+            }
+          }
+          return total
+        }),
+        findMany: vi.fn().mockImplementation(async ({ where, take }: { where: any; take?: number }) => {
+          const results: any[] = []
+          for (const t of threadStore) {
+            if (where.thread?.companyId && t.companyId !== where.thread.companyId) continue
+            for (const m of t.messages) {
+              if (where.role && m.role !== where.role) continue
+              if (where.feedback !== undefined && m.feedback !== where.feedback) continue
+              results.push({
+                ...m,
+                thread: { title: t.title, user: { name: 'Test User', email: 'test@workmesh.test' } },
+              })
+            }
+          }
+          return typeof take === 'number' ? results.slice(0, take) : results
         }),
       },
       auditLog: {
@@ -414,6 +467,60 @@ describe('RAG Chat & Persistent Threads API', () => {
 
       expect(chatRes.status).toBe(503)
       expect(chatRes.body.error.code).toBe('AI_SERVICE_UNAVAILABLE')
+    })
+  })
+
+  describe('Message Feedback & Admin Quality Metrics', () => {
+    it('persists thumbs-up and thumbs-down feedback on an assistant message and returns quality metrics for Admin', async () => {
+      vi.spyOn(ragService, 'sendRagChat').mockResolvedValueOnce({
+        query: 'What is our PTO policy?',
+        answer: 'Employees receive 15 days of PTO per year.',
+        citations: [],
+        model: 'gemini-3.8-flash',
+        grounded: true,
+      })
+
+      const chatRes = await request(server)
+        .post('/api/v1/rag/chat')
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({ query: 'What is our PTO policy?', mode: 'rag' })
+
+      expect(chatRes.status).toBe(200)
+      const messageId = chatRes.body.data.messageId
+      expect(typeof messageId).toBe('string')
+
+      const fbRes = await request(server)
+        .patch(`/api/v1/rag/messages/${messageId}/feedback`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({ feedback: 'up' })
+
+      expect(fbRes.status).toBe(200)
+      expect(fbRes.body.data.feedback).toBe('up')
+
+      // Employee should be forbidden from viewing admin quality metrics
+      const empMetricsRes = await request(server)
+        .get('/api/v1/rag/analytics/quality')
+        .set('Authorization', `Bearer ${validToken}`)
+      expect(empMetricsRes.status).toBe(403)
+
+      // Admin token in same company should receive aggregated metrics
+      const adminToken = signAccessToken({
+        userId: 'admin_999',
+        email: 'admin@workmesh.test',
+        companyId,
+        role: 'ADMIN',
+      })
+      const adminMetricsRes = await request(server)
+        .get('/api/v1/rag/analytics/quality')
+        .set('Authorization', `Bearer ${adminToken}`)
+
+      expect(adminMetricsRes.status).toBe(200)
+      expect(adminMetricsRes.body.data).toMatchObject({
+        totalAssistantMessages: 1,
+        thumbsUp: 1,
+        thumbsDown: 0,
+        helpfulRate: 100,
+      })
     })
   })
 })
