@@ -718,4 +718,59 @@ describe('KnowledgeAssistantPage', () => {
       expect(sentBody.document_ids).toEqual(['doc_policy'])
     })
   })
+
+  it('persists thumbs-up feedback via PATCH /api/v1/rag/messages/:id/feedback', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/rag/threads') {
+        return { ok: true, json: async () => ({ success: true, data: [] }) }
+      }
+      if (url === '/api/v1/rag/chat') {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: {
+              query: 'What is our PTO policy?',
+              answer: 'Employees get 15 days of PTO.',
+              citations: [],
+              model: 'gemini-3.8-flash',
+              grounded: true,
+              messageId: 'msg_persisted_123',
+            },
+          }),
+        }
+      }
+      if (url === '/api/v1/rag/messages/msg_persisted_123/feedback' && init?.method === 'PATCH') {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { id: 'msg_persisted_123', feedback: 'up', feedbackAt: new Date().toISOString() },
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderPage()
+
+    const input = screen.getByPlaceholderText(/Ask a question about your company's documents/i)
+    fireEvent.change(input, { target: { value: 'What is our PTO policy?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Employees get 15 days of PTO.')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByTitle('Helpful answer'))
+
+    await waitFor(() => {
+      const fbCall = fetchMock.mock.calls.find(
+        ([u]) => u === '/api/v1/rag/messages/msg_persisted_123/feedback'
+      )
+      expect(fbCall).toBeDefined()
+      expect(JSON.parse(String(fbCall?.[1]?.body))).toEqual({ feedback: 'up' })
+    })
+  })
 })
