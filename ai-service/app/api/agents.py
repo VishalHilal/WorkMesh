@@ -93,6 +93,7 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
     def event_stream() -> Iterator[str]:
         guard = validate_user_input(payload.query)
         if not guard.allowed:
+            refusal = guard.user_message or SAFE_REFUSAL_MESSAGE
             blocked = {
                 "step": "guardrail",
                 "label": "Input Guardrail",
@@ -100,11 +101,11 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
                 "detail": f"Blocked by rule: {guard.rule}",
             }
             yield _sse("step", blocked)
-            yield _sse("token", {"text": SAFE_REFUSAL_MESSAGE})
+            yield _sse("token", {"text": refusal})
             yield _sse(
                 "done",
                 {
-                    "answer": SAFE_REFUSAL_MESSAGE,
+                    "answer": refusal,
                     "agent_handled": "supervisor",
                     "agent_path": ["guardrail"],
                     "agent_steps": [blocked],
