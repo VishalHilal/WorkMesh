@@ -103,12 +103,24 @@ describe('ConnectorsPage', () => {
     )
 
     expect(await screen.findByText('Engineering GitHub')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Discover Tools/i }))
-    expect(await screen.findByText('search_repositories')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Engineering GitHub/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Discover Tools/i }))
+    expect(await screen.findByText('Search Repositories')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/connectors/mcp/mcp_1/discover',
       expect.objectContaining({ method: 'POST' })
     )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/connectors/mcp/mcp_1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ toolPermissions: { search_repositories: 'deny' } }),
+        })
+      )
+    })
   })
 
 
@@ -162,7 +174,8 @@ describe('ConnectorsPage', () => {
       expect.objectContaining({ method: 'POST' })
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }))
+    fireEvent.click(screen.getByRole('button', { name: /Custom Docs/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
     expect(await screen.findByText('Disabled')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/connectors/mcp/mcp_created',

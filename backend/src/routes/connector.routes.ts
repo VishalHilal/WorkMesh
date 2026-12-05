@@ -565,6 +565,7 @@ const updateMcpServerSchema = z.object({
   transport: z.enum(['streamable_http', 'sse']).optional(),
   authToken: z.string().trim().max(2048).optional().nullable(),
   isActive: z.boolean().optional(),
+  toolPermissions: z.record(z.string(), z.enum(['auto', 'ask', 'deny'])).optional(),
 })
 
 function serializeMcpServer(server: {
@@ -576,11 +577,18 @@ function serializeMcpServer(server: {
   transport: string
   authToken: string | null
   discoveredTools: unknown
+  toolPermissions?: unknown
   isActive: boolean
   lastDiscoveredAt: Date | null
   createdAt: Date
   updatedAt: Date
 }) {
+  const perms =
+    server.toolPermissions &&
+    typeof server.toolPermissions === 'object' &&
+    !Array.isArray(server.toolPermissions)
+      ? (server.toolPermissions as Record<string, string>)
+      : {}
   return {
     id: server.id,
     name: server.name,
@@ -589,6 +597,7 @@ function serializeMcpServer(server: {
     transport: server.transport,
     hasAuthToken: Boolean(server.authToken),
     discoveredTools: Array.isArray(server.discoveredTools) ? server.discoveredTools : [],
+    toolPermissions: perms,
     isActive: server.isActive,
     lastDiscoveredAt: server.lastDiscoveredAt,
     createdAt: server.createdAt,
@@ -816,6 +825,9 @@ connectorRouter.patch(
           ...(parsed.data.transport !== undefined ? { transport: parsed.data.transport } : {}),
           ...(parsed.data.authToken !== undefined ? { authToken: parsed.data.authToken || null } : {}),
           ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
+          ...(parsed.data.toolPermissions !== undefined
+            ? { toolPermissions: parsed.data.toolPermissions as Prisma.InputJsonValue }
+            : {}),
         },
       })
 
