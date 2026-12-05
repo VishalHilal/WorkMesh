@@ -62,10 +62,28 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mobileNavRendered, setMobileNavRendered] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+
+  const openMobileNav = () => {
+    setMobileNavRendered(true)
+    window.requestAnimationFrame(() => setMobileNavOpen(true))
+  }
+
+  const closeMobileNav = () => {
+    setMobileNavOpen(false)
+  }
+
+  useEffect(() => {
+    if (!mobileNavOpen && mobileNavRendered) {
+      const timer = window.setTimeout(() => setMobileNavRendered(false), 220)
+      return () => window.clearTimeout(timer)
+    }
+    return undefined
+  }, [mobileNavOpen, mobileNavRendered])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -147,7 +165,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
               key={item.id}
               to={item.to}
               onClick={() => setMobileNavOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-150 active:scale-[0.98] ${
                 active
                   ? 'bg-indigo-50 text-indigo-700 font-semibold'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium'
@@ -167,7 +185,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
             <Link
               to="/admin/users"
               onClick={() => setMobileNavOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-150 active:scale-[0.98] ${
                 currentTab === 'directory'
                   ? 'bg-indigo-50 text-indigo-700 font-semibold'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium'
@@ -183,7 +201,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
             <Link
               to="/admin/audit-logs"
               onClick={() => setMobileNavOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-150 active:scale-[0.98] ${
                 currentTab === 'audit'
                   ? 'bg-indigo-50 text-indigo-700 font-semibold'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium'
@@ -203,16 +221,21 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
       {/* Footer: ChatGPT-style Account Trigger + Upward Popover Menu */}
       <div className="relative p-3 border-t border-slate-100">
         {accountMenuOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setAccountMenuOpen(false)}
-            />
-            <div
-              role="menu"
-              aria-label="Account options"
-              className="absolute bottom-full left-3 right-3 mb-2 z-50 rounded-2xl bg-white border border-slate-200 shadow-xl py-1.5 text-sm overflow-hidden"
-            >
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setAccountMenuOpen(false)}
+          />
+        )}
+        <div
+          role="menu"
+          aria-label="Account options"
+          aria-hidden={!accountMenuOpen}
+          className={`absolute bottom-full left-3 right-3 mb-2 z-50 rounded-2xl bg-white border border-slate-200 shadow-xl py-1.5 text-sm overflow-hidden origin-bottom transition-all duration-150 ease-out ${
+            accountMenuOpen
+              ? 'opacity-100 scale-100 translate-y-0 visible'
+              : 'opacity-0 scale-95 translate-y-1 invisible pointer-events-none'
+          }`}
+        >
               <div className="px-3.5 py-2.5 flex items-center gap-2.5 border-b border-slate-100">
                 <div className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-semibold text-xs shrink-0">
                   {userInitials}
@@ -293,9 +316,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
                   <span>Log out</span>
                 </button>
               </div>
-            </div>
-          </>
-        )}
+        </div>
 
         <button
           type="button"
@@ -337,14 +358,22 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
         {sidebarContent}
       </aside>
 
-      {/* Mobile Sidebar Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+      {/* Mobile Sidebar Drawer (mounted during open/close for smooth slide) */}
+      {mobileNavRendered && (
+        <div
+          className={`fixed inset-0 z-50 lg:hidden flex transition-opacity duration-200 ease-out ${
+            mobileNavOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
           <div
             className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs"
-            onClick={() => setMobileNavOpen(false)}
+            onClick={closeMobileNav}
           />
-          <aside className="relative w-64 max-w-full h-full z-10 shadow-xl">
+          <aside
+            className={`relative w-64 max-w-full h-full z-10 shadow-xl transition-transform duration-200 ease-out ${
+              mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
             {sidebarContent}
           </aside>
         </div>
@@ -357,7 +386,7 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
               type="button"
-              onClick={() => setMobileNavOpen(true)}
+              onClick={openMobileNav}
               aria-label="Open navigation menu"
               className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
             >
@@ -390,13 +419,13 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
       {/* Global Command Search Modal (⌘/Ctrl + K) */}
       {searchOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-slate-900/35 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-slate-900/35 backdrop-blur-xs animate-wm-fade"
           onClick={() => setSearchOpen(false)}
         >
           <div
             role="dialog"
             aria-label="Quick navigation search"
-            className="w-full max-w-lg bg-white rounded-2xl border border-indigo-100 shadow-xl overflow-hidden"
+            className="w-full max-w-lg bg-white rounded-2xl border border-indigo-100 shadow-xl overflow-hidden animate-wm-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100">
@@ -450,13 +479,13 @@ export function AppShell({ currentTab, headerLeftSlot, children }: AppShellProps
       {/* Help & Support Modal */}
       {helpOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-slate-900/35 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-slate-900/35 backdrop-blur-xs animate-wm-fade"
           onClick={() => setHelpOpen(false)}
         >
           <div
             role="dialog"
             aria-label="Help and Support"
-            className="w-full max-w-md bg-white rounded-2xl border border-indigo-100 shadow-xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-2xl border border-indigo-100 shadow-xl p-6 space-y-4 animate-wm-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
