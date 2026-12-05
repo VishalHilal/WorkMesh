@@ -17,7 +17,10 @@ from app.services.llm import call_gemini_api
 from app.services.memory import build_memory_system_suffix
 from app.services.parser import parse_document
 from app.services.retriever import retrieve_relevant_chunks
-from app.services.sandbox_executor import analyze_tabular_data
+from app.services.sandbox_executor import (
+    analyze_tabular_data,
+    generate_chart_in_sandbox,
+)
 from app.services.storage import download_object
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,10 @@ _ARTIFACT_INTENT_RE = re.compile(
 )
 _DATA_ANALYSIS_INTENT_RE = re.compile(
     r"\b(?:calculate|sum|total|average|mean|median|count|group\s+by|top\s+\d+|highest|lowest|compare|breakdown|analyze|analyse)\b",
+    re.IGNORECASE,
+)
+_CHART_INTENT_RE = re.compile(
+    r"\b(?:chart|plot|graph|bar\s+chart|line\s+chart|pie\s+chart|visuali[sz]e)\b",
     re.IGNORECASE,
 )
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
@@ -97,6 +104,43 @@ def _extract_email_payload(raw_text: str) -> dict[str, Any] | None:
         "subject": subject_val,
         "body": body_val,
         "cc": cc_val,
+    }
+
+
+def _extract_chart_spec(raw_text: str) -> dict[str, Any]:
+    """Parse structured chart spec JSON from LLM output with safe defaults."""
+    candidate = raw_text.strip()
+    block_match = _JSON_BLOCK_RE.search(candidate)
+    if block_match:
+        candidate = block_match.group(1).strip()
+
+    try:
+        parsed = json.loads(candidate)
+    except json.JSONDecodeError:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+
+    title = str(parsed.get("title") or "WorkMesh Chart").strip()
+    chart_type = str(parsed.get("chart_type") or "bar").lower()
+    if chart_type not in {"bar", "line", "pie"}:
+        chart_type = "bar"
+    raw_labels = parsed.get("labels") or ["Series A", "Series B"]
+    raw_values = parsed.get("values") or [1.0, 2.0]
+    labels = [str(x) for x in raw_labels][:12]
+    values: list[float] = []
+    for v in raw_values[: len(labels)]:
+        try:
+            values.append(float(v))
+        except (TypeError, ValueError):
+            values.append(0.0)
+    if not labels or not values:
+        labels, values = ["No Data"], [0.0]
+    return {
+        "title": title,
+        "chart_type": chart_type,
+        "labels": labels[: len(values)],
+        "values": values,
     }
 
 
@@ -267,8 +311,9 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
     ]
 
     is_email = bool(_EMAIL_INTENT_RE.search(query))
-    is_artifact = not is_email and bool(_ARTIFACT_INTENT_RE.search(query))
-    is_analysis = not is_email and not is_artifact and bool(_DATA_ANALYSIS_INTENT_RE.search(query))
+    is_chart = not is_email and bool(_CHART_INTENT_RE.search(query))
+    is_artifact = not is_email and not is_chart and bool(_ARTIFACT_INTENT_RE.search(query))
+    is_analysis = not is_email and not is_chart and not is_artifact and bool(_DATA_ANALYSIS_INTENT_RE.search(query))
     draft_payload: dict[str, Any] | None = None
     artifact_payload: dict[str, Any] | None = None
     analysis_ran = False
@@ -284,6 +329,38 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 f"{draft_payload['body']}\n\n"
                 "> ⚠️ **WorkMesh Safe Execution Notice**: This draft is awaiting your explicit approval before sending."
             )
+        elif is_chart:
+            import base64
+
+            chart_prompt = (
+                f"Extract chart data for this request as JSON ONLY with keys "
+                f'"title" (string), "chart_type" ("bar"|"line"|"pie"), "labels" (list of strings), '
+                f'and "values" (list of numbers).\nRequest: {query}'
+            )
+            raw_spec = call_gemini_api(
+                system_prompt="Return ONLY valid JSON for chart plotting.",
+                user_prompt=chart_prompt,
+                chat_history=chat_history,
+            )
+            spec = _extract_chart_spec(raw_spec)
+            png_bytes, chart_res = generate_chart_in_sandbox(
+                title=spec["title"],
+                labels=spec["labels"],
+                values=spec["values"],
+                chart_type=spec["chart_type"],
+            )
+            if chart_res.success and png_bytes:
+                slug = re.sub(r"[^a-z0-9]+", "-", spec["title"].lower()).strip("-")[:48] or "chart"
+                artifact_payload = {
+                    "file_name": f"{slug}.png",
+                    "mime_type": "image/png",
+                    "format": "png",
+                    "file_size": len(png_bytes),
+                    "content_base64": base64.b64encode(png_bytes).decode("ascii"),
+                }
+                draft = f"I generated your **{spec['chart_type']}** chart (`{artifact_payload['file_name']}`) in the sandbox."
+            else:
+                draft = "I could not generate the chart image in the sandbox. Please check your data and try again."
         elif is_artifact:
             artifact_payload = generate_artifact_payload(
                 instruction=query,

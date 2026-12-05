@@ -72,3 +72,18 @@ def test_analyze_tabular_data_uses_generated_script() -> None:
         )
     assert res.success is True
     assert "Total Cost: $1900.00" in res.stdout
+
+
+def test_generate_chart_in_sandbox_produces_valid_png() -> None:
+    """generate_chart_in_sandbox returns valid PNG bytes inside the isolated sandbox."""
+    from app.services.sandbox_executor import generate_chart_in_sandbox
+
+    png_bytes, res = generate_chart_in_sandbox(
+        title="Department Spend",
+        labels=["Engineering", "HR", "Marketing"],
+        values=[12000.0, 4500.0, 7800.0],
+        chart_type="bar",
+    )
+    assert res.success is True
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png_bytes) > 100

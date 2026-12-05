@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-ArtifactFormat = Literal["csv", "xlsx", "pdf"]
+ArtifactFormat = Literal["csv", "xlsx", "pdf", "png"]
 
 
 class ArtifactGenerateInput(BaseModel):

@@ -84,11 +84,40 @@ def _escape_pdf_text(text: str) -> str:
     return latin.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+_METRIC_LINE_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?([A-Za-z][A-Za-z0-9 /&_-]{1,28})\s*:\s*\$?\s*(\d+(?:,\d{3})*(?:\.\d+)?)"
+)
+
+
+def extract_chart_series(text: str) -> tuple[list[str], list[float]] | None:
+    """Extract numeric label-value pairs from synthesized markdown for report charts."""
+    labels: list[str] = []
+    values: list[float] = []
+    for raw_line in text.splitlines():
+        match = _METRIC_LINE_RE.match(raw_line)
+        if not match:
+            continue
+        label = match.group(1).strip()
+        num_str = match.group(2).replace(",", "")
+        try:
+            val = float(num_str)
+        except ValueError:
+            continue
+        labels.append(label[:16])
+        values.append(val)
+        if len(labels) >= 8:
+            break
+    if len(labels) < 2:
+        return None
+    return labels, values
+
+
 def _render_pdf_bytes(
     title: str,
     template: ReportTemplate,
     body_markdown: str,
     citations: list[Citation],
+    chart_data: tuple[str, list[str], list[float]] | None = None,
 ) -> bytes:
     """Render report text into a clean multi-page PDF 1.4 document with zero extra deps."""
     generated_at = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -144,6 +173,37 @@ def _render_pdf_bytes(
         next_id += 2
         page_obj_ids.append(page_id)
         page_entries.append((page_id, content_id, stream_bytes))
+
+    if chart_data:
+        chart_title, labels, values = chart_data
+        chart_cmds = [
+            "BT",
+            "/F1 14 Tf",
+            f"1 0 0 1 54 740 Tm ({_escape_pdf_text(chart_title)} - Visual Summary) Tj",
+            "ET",
+            "0.58 0.64 0.72 RG 1 w",
+            "72 380 m 540 380 l S",
+            "72 380 m 72 680 l S",
+        ]
+        n = max(1, len(labels))
+        max_v = max([abs(v) for v in values] + [1.0])
+        slot = 440 / n
+        bar_w = max(18.0, slot * 0.58)
+        for idx, (lbl, val) in enumerate(zip(labels, values, strict=False)):
+            x0 = 86 + idx * slot
+            bh = max(4.0, (max(0.0, val) / max_v) * 250.0)
+            chart_cmds.append("0.31 0.27 0.90 rg")
+            chart_cmds.append(f"{x0:.1f} 380 {bar_w:.1f} {bh:.1f} re f")
+            chart_cmds.append("0.12 0.16 0.23 rg BT /F1 8 Tf")
+            chart_cmds.append(f"1 0 0 1 {x0:.1f} {386 + bh:.1f} Tm ({_escape_pdf_text(f'{val:g}')}) Tj")
+            chart_cmds.append(f"1 0 0 1 {x0:.1f} 364 Tm ({_escape_pdf_text(lbl[:12])}) Tj ET")
+
+        chart_stream = "\n".join(chart_cmds).encode("latin-1")
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_obj_ids.append(page_id)
+        page_entries.append((page_id, content_id, chart_stream))
 
     kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
     objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
@@ -225,11 +285,14 @@ def generate_report(
             citations=rag_result.citations,
         )
     else:
+        extracted_series = extract_chart_series(rag_result.answer)
+        chart_data = (title, extracted_series[0], extracted_series[1]) if extracted_series else None
         raw_bytes = _render_pdf_bytes(
             title=title,
             template=template,
             body_markdown=rag_result.answer,
             citations=rag_result.citations,
+            chart_data=chart_data,
         )
 
     file_name = f"{_slugify(title)}.{report_format}"
