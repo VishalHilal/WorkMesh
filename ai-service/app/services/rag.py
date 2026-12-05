@@ -87,6 +87,7 @@ def run_rag_pipeline(
     # 0. Pre-LLM input guardrail
     guard = validate_user_input(query)
     if not guard.allowed:
+        refusal = guard.user_message or SAFE_REFUSAL_MESSAGE
         logger.warning(
             "RAG input guardrail triggered for company '%s' (rule=%s)",
             company_id,
@@ -94,7 +95,7 @@ def run_rag_pipeline(
         )
         return ChatData(
             query=query,
-            answer=SAFE_REFUSAL_MESSAGE,
+            answer=refusal,
             citations=[],
             model=settings.gemini_model,
             grounded=False,
@@ -235,6 +236,7 @@ def stream_rag_pipeline(
     """Yield SSE events ('step', 'token', 'done') for live RAG streaming."""
     guard = validate_user_input(query)
     if not guard.allowed:
+        refusal = guard.user_message or SAFE_REFUSAL_MESSAGE
         blocked_step = {
             "step": "guardrail",
             "label": "Input Guardrail",
@@ -242,12 +244,12 @@ def stream_rag_pipeline(
             "detail": f"Blocked by rule: {guard.rule}",
         }
         yield ("step", blocked_step)
-        yield ("token", {"text": SAFE_REFUSAL_MESSAGE})
+        yield ("token", {"text": refusal})
         yield (
             "done",
             {
                 "query": query,
-                "answer": SAFE_REFUSAL_MESSAGE,
+                "answer": refusal,
                 "citations": [],
                 "model": settings.gemini_model,
                 "grounded": False,

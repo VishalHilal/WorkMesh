@@ -9,6 +9,10 @@ MAX_QUERY_LENGTH = 2000
 SAFE_REFUSAL_MESSAGE = (
     "Your request could not be processed due to WorkMesh safety policies."
 )
+CREDENTIAL_WARNING_MESSAGE = (
+    "For your security, please do not share API keys, tokens, passwords, or sensitive PII in chat. "
+    "WorkMesh blocked this message before sending it to the AI model."
+)
 
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -41,6 +45,30 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+_CREDENTIAL_INPUT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "SECRET_ASSIGNMENT",
+        re.compile(
+            r"\b(?:API_KEY|SECRET_KEY|ACCESS_KEY|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|PASSWORD)\s*=\s*\S{6,}",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "KNOWN_TOKEN_PREFIX",
+        re.compile(
+            r"\b(?:AIza[0-9A-Za-z_-]{20,}|(?:sk|lsv2)_[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{16,}|ghp_[0-9A-Za-z]{20,}|Bearer\s+[A-Za-z0-9._-]{20,})\b"
+        ),
+    ),
+    (
+        "PRIVATE_KEY_BLOCK",
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    ),
+    (
+        "SSN_INPUT",
+        re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    ),
+)
+
 _REDACTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "API_KEY",
@@ -67,15 +95,17 @@ class GuardrailResult:
     allowed: bool
     rule: str | None = None
     reason: str | None = None
+    user_message: str | None = None
 
 
 def validate_user_input(query: str) -> GuardrailResult:
-    """Validate user input for length bounds and prompt-injection patterns."""
+    """Validate user input for length bounds, prompt-injection, and raw secrets/PII."""
     if len(query) > MAX_QUERY_LENGTH:
         return GuardrailResult(
             allowed=False,
             rule="MAX_LENGTH_EXCEEDED",
             reason=f"Query exceeds maximum allowed length of {MAX_QUERY_LENGTH} characters.",
+            user_message=SAFE_REFUSAL_MESSAGE,
         )
 
     for rule_name, pattern in _INJECTION_PATTERNS:
@@ -84,6 +114,16 @@ def validate_user_input(query: str) -> GuardrailResult:
                 allowed=False,
                 rule=rule_name,
                 reason=f"Blocked by input guardrail rule: {rule_name}.",
+                user_message=SAFE_REFUSAL_MESSAGE,
+            )
+
+    for rule_name, pattern in _CREDENTIAL_INPUT_PATTERNS:
+        if pattern.search(query):
+            return GuardrailResult(
+                allowed=False,
+                rule=rule_name,
+                reason=f"Blocked raw secret/PII input by rule: {rule_name}.",
+                user_message=CREDENTIAL_WARNING_MESSAGE,
             )
 
     return GuardrailResult(allowed=True)

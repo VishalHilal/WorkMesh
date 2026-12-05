@@ -84,13 +84,14 @@ def run_agent_workflow(
     """Execute the compiled agent graph with tenant-isolated initial state."""
     guard = validate_user_input(query)
     if not guard.allowed:
+        refusal = guard.user_message or SAFE_REFUSAL_MESSAGE
         logger.warning(
             "Agent input guardrail triggered for company '%s' (rule=%s)",
             company_id,
             guard.rule,
         )
         return {
-            "answer": SAFE_REFUSAL_MESSAGE,
+            "answer": refusal,
             "agent_handled": "supervisor",
             "agent_path": ["guardrail"],
             "agent_steps": [
