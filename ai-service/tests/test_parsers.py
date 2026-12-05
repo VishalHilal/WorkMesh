@@ -50,3 +50,11 @@ def test_parse_document_routing():
 
     with pytest.raises(ValueError, match="Unsupported file type"):
         parse_document("unsupported.exe", b"binary data")
+
+
+def test_parse_csv_document():
+    csv_bytes = b"department,budget\nEngineering,50000\nHR,12000\n"
+    parsed = parse_document("budgets.csv", csv_bytes)
+    assert "Spreadsheet (CSV)" in parsed
+    assert "Engineering" in parsed
+    assert "50000" in parsed

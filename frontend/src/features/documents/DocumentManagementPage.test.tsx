@@ -160,7 +160,7 @@ describe('DocumentManagementPage', () => {
     fireEvent.change(fileInput, { target: { files: [invalidFile] } })
 
     expect(
-      screen.getByText(/Invalid file type\. Please upload a PDF, DOCX, or TXT document\./i)
+      screen.getByText(/Invalid file type\. Please upload a PDF, DOCX, TXT, CSV, or XLSX document\./i)
     ).toBeInTheDocument()
   })
 
