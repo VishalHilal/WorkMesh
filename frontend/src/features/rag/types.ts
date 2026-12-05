@@ -31,12 +31,15 @@ export interface AgentStep {
 
 export interface ChatMessage {
   id: string
+  persistedMessageId?: string
   role: 'user' | 'assistant'
   content: string
   citations?: Citation[]
   model?: string
   grounded?: boolean
   timestamp: string
+  feedback?: 'up' | 'down' | null
+  feedbackAt?: string | null
   agentHandled?: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
   agentPath?: string[]
   agentSteps?: AgentStep[]
@@ -64,6 +67,8 @@ export interface ThreadMessageItem {
   role: 'user' | 'assistant'
   content: string
   citations?: Citation[] | null
+  feedback?: 'up' | 'down' | null
+  feedbackAt?: string | null
   createdAt: string
 }
 
@@ -81,6 +86,7 @@ export interface RagChatResponse {
     grounded: boolean
     thread_id?: string
     threadId?: string
+    messageId?: string
     agentHandled?: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
     agentPath?: string[]
     agentSteps?: AgentStep[]
@@ -92,4 +98,19 @@ export interface RagChatResponse {
   meta: {
     timestamp: string
   }
+}
+
+export interface RagQualityMetrics {
+  totalAssistantMessages: number
+  thumbsUp: number
+  thumbsDown: number
+  helpfulRate: number | null
+  recentNegative: Array<{
+    id: string
+    threadId: string
+    threadTitle: string
+    userName: string
+    contentPreview: string
+    feedbackAt: string | null
+  }>
 }

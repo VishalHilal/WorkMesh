@@ -26,6 +26,10 @@ const updateThreadSchema = z.object({
   title: z.string().trim().min(1, 'Title cannot be empty').max(120, 'Title cannot exceed 120 characters'),
 })
 
+const messageFeedbackSchema = z.object({
+  feedback: z.enum(['up', 'down']).nullable(),
+})
+
 const ragChatRequestSchema = z.object({
   query: z
     .string()
@@ -473,9 +477,10 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     }
 
     // Persist user message and assistant answer to thread
+    let assistantMessageId: string | undefined
     if (activeThreadId) {
       try {
-        await prisma.$transaction([
+        const [, assistantMsg] = await prisma.$transaction([
           prisma.threadMessage.create({
             data: {
               threadId: activeThreadId,
@@ -496,6 +501,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
             data: { updatedAt: new Date() },
           }),
         ])
+        assistantMessageId = assistantMsg?.id
       } catch (saveErr) {
         console.warn('Failed to persist thread message:', saveErr)
       }
@@ -529,6 +535,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         ...chatData,
         thread_id: activeThreadId,
         threadId: activeThreadId,
+        ...(assistantMessageId ? { messageId: assistantMessageId } : {}),
       },
       meta: { timestamp: new Date().toISOString() },
     })
@@ -802,9 +809,10 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
         const finalAnswer = typeof parsed.answer === 'string' ? parsed.answer : ''
         const citations = Array.isArray(parsed.citations) ? parsed.citations : []
 
+        let assistantMessageId: string | undefined
         if (activeThreadId) {
           try {
-            await prisma.$transaction([
+            const [assistantMsg] = await prisma.$transaction([
               prisma.threadMessage.create({
                 data: {
                   threadId: activeThreadId,
@@ -818,6 +826,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
                 data: { updatedAt: new Date() },
               }),
             ])
+            assistantMessageId = assistantMsg?.id
           } catch (saveErr) {
             console.warn('Failed to persist streamed assistant message:', saveErr)
           }
@@ -848,6 +857,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           mode,
           thread_id: activeThreadId,
           threadId: activeThreadId,
+          ...(assistantMessageId ? { messageId: assistantMessageId } : {}),
           ...(persistedDraft ? { draft_payload: persistedDraft } : {}),
         })
       }
@@ -858,6 +868,168 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     const msg = err instanceof Error ? err.message : 'Streaming connection failed'
     writeSse('error', { message: msg })
     res.end()
+  }
+})
+
+/**
+ * PATCH /api/v1/rag/messages/:id/feedback
+ * Persist or clear thumbs-up / thumbs-down feedback for an assistant message owned by the caller.
+ */
+ragRouter.patch('/messages/:id/feedback', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const userId = req.user!.userId
+    const id = req.params.id as string
+
+    const parseResult = messageFeedbackSchema.safeParse(req.body)
+    if (!parseResult.success) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid feedback value. Expected "up", "down", or null.',
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const existing = await prisma.threadMessage.findFirst({
+      where: {
+        id,
+        role: 'assistant',
+        thread: {
+          companyId,
+          userId,
+        },
+      },
+      select: { id: true },
+    })
+
+    if (!existing) {
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: 'Assistant message not found.',
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const updated = await prisma.threadMessage.update({
+      where: { id },
+      data: {
+        feedback: parseResult.data.feedback,
+        feedbackAt: parseResult.data.feedback ? new Date() : null,
+      },
+      select: {
+        id: true,
+        feedback: true,
+        feedbackAt: true,
+      },
+    })
+
+    res.status(200).json({
+      success: true,
+      data: updated,
+      meta: { timestamp: new Date().toISOString() },
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * GET /api/v1/rag/analytics/quality
+ * Tenant-scoped assistant answer quality metrics for Admins and Managers.
+ */
+ragRouter.get('/analytics/quality', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const role = req.user?.role
+    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN' && role !== 'MANAGER') {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Only Admins or Managers can view AI assistant quality metrics.',
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const [totalAssistantMessages, thumbsUp, thumbsDown, recentNegativeRows] = await Promise.all([
+      prisma.threadMessage.count({
+        where: {
+          role: 'assistant',
+          thread: { companyId },
+        },
+      }),
+      prisma.threadMessage.count({
+        where: {
+          role: 'assistant',
+          feedback: 'up',
+          thread: { companyId },
+        },
+      }),
+      prisma.threadMessage.count({
+        where: {
+          role: 'assistant',
+          feedback: 'down',
+          thread: { companyId },
+        },
+      }),
+      prisma.threadMessage.findMany({
+        where: {
+          role: 'assistant',
+          feedback: 'down',
+          thread: { companyId },
+        },
+        orderBy: { feedbackAt: 'desc' },
+        take: 5,
+        select: {
+          id: true,
+          threadId: true,
+          content: true,
+          feedbackAt: true,
+          thread: {
+            select: {
+              title: true,
+              user: {
+                select: {
+                  name: true,
+                  email: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+    ])
+
+    const ratedCount = thumbsUp + thumbsDown
+    const helpfulRate = ratedCount > 0 ? Math.round((thumbsUp / ratedCount) * 100) : null
+
+    res.status(200).json({
+      success: true,
+      data: {
+        totalAssistantMessages,
+        thumbsUp,
+        thumbsDown,
+        helpfulRate,
+        recentNegative: recentNegativeRows.map((row) => ({
+          id: row.id,
+          threadId: row.threadId,
+          threadTitle: row.thread?.title ?? 'Conversation',
+          userName: row.thread?.user?.name || row.thread?.user?.email || 'Employee',
+          contentPreview: row.content.slice(0, 140),
+          feedbackAt: row.feedbackAt,
+        })),
+      },
+      meta: { timestamp: new Date().toISOString() },
+    })
+  } catch (err) {
+    next(err)
   }
 })
 

@@ -161,16 +161,19 @@ model ConversationThread {
 }
 
 model ThreadMessage {
-  id        String   @id @default(cuid())
-  threadId  String
-  role      String
-  content   String
-  citations Json?
-  createdAt DateTime @default(now())
+  id         String    @id @default(cuid())
+  threadId   String
+  role       String
+  content    String
+  citations  Json?
+  feedback   String?
+  feedbackAt DateTime?
+  createdAt  DateTime  @default(now())
 
   thread ConversationThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
 
   @@index([threadId, createdAt(sort: Asc)])
+  @@index([feedback])
   @@map("thread_messages")
 }
 
