@@ -44,6 +44,7 @@ class SandboxExecutionResult:
     stderr: str
     exit_code: int
     timed_out: bool = False
+    output_bytes: bytes = b""
 
 
 def validate_sandbox_code(code: str) -> None:
@@ -63,6 +64,7 @@ def execute_python_in_sandbox(
     code: str,
     files: dict[str, bytes] | None = None,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    output_file: str | None = None,
 ) -> SandboxExecutionResult:
     """Execute Python code in an isolated temp directory with scrubbed environment."""
     validate_sandbox_code(code)
@@ -95,12 +97,18 @@ def execute_python_in_sandbox(
                 timeout=timeout_seconds,
                 check=False,
             )
+            out_bytes = b""
+            if proc.returncode == 0 and output_file:
+                out_path = tmp_path / Path(output_file).name
+                if out_path.is_file():
+                    out_bytes = out_path.read_bytes()
             return SandboxExecutionResult(
                 success=proc.returncode == 0,
                 stdout=(proc.stdout or "")[:MAX_OUTPUT_CHARS].strip(),
                 stderr=(proc.stderr or "")[:MAX_OUTPUT_CHARS].strip(),
                 exit_code=proc.returncode,
                 timed_out=False,
+                output_bytes=out_bytes,
             )
         except subprocess.TimeoutExpired:
             return SandboxExecutionResult(
@@ -251,4 +259,116 @@ def generate_chart_in_sandbox(
         return b"", res
     png_bytes = base64.b64decode(res.stdout.splitlines()[-1].strip())
     return png_bytes, res
+
+
+TRANSFORM_DATA_SYSTEM_PROMPT = """You are a Python spreadsheet transformation code generator.
+Given a user instruction and schema/sample rows of an uploaded CSV file (`data.csv`) in the current working directory, write a short, self-contained Python 3 script that applies the requested transformation and writes the result to `output.csv`.
+
+Rules:
+1. Only use Python standard library modules (`csv`, `json`, `math`, `statistics`, `collections`, `datetime`). Do NOT use `pandas`, `openpyxl`, `subprocess`, `socket`, `urllib`, `requests`, or `os.environ`.
+2. Read from `data.csv` and ALWAYS write the transformed result to `output.csv`.
+3. Print a concise 1-2 line summary of the changes (e.g. row count before/after, columns added) to stdout.
+4. Output ONLY the Python code. No explanations outside code.
+"""
+
+
+def _xlsx_bytes_to_csv_bytes(xlsx_bytes: bytes) -> bytes:
+    """Convert first sheet of an .xlsx file to UTF-8 CSV bytes using stdlib only."""
+    import csv
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            sst = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in sst.findall("s:si", ns):
+                parts = [t.text or "" for t in si.findall(".//s:t", ns)]
+                shared_strings.append("".join(parts))
+
+        sheet_name = next(
+            (n for n in sorted(zf.namelist()) if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")),
+            None,
+        )
+        if not sheet_name:
+            return b""
+        root = ET.fromstring(zf.read(sheet_name))
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row_el in root.findall(".//s:sheetData/s:row", ns):
+        row_vals: list[str] = []
+        for cell in row_el.findall("s:c", ns):
+            ctype = cell.attrib.get("t", "")
+            val = ""
+            if ctype == "s":
+                v_el = cell.find("s:v", ns)
+                if v_el is not None and v_el.text is not None:
+                    idx = int(v_el.text)
+                    val = shared_strings[idx] if 0 <= idx < len(shared_strings) else ""
+            elif ctype == "inlineStr":
+                val = "".join(t.text or "" for t in cell.findall(".//s:t", ns))
+            else:
+                v_el = cell.find("s:v", ns)
+                if v_el is not None and v_el.text is not None:
+                    val = v_el.text
+            row_vals.append(val)
+        writer.writerow(row_vals)
+    return buf.getvalue().encode("utf-8")
+
+
+def transform_tabular_data(
+    file_name: str,
+    file_bytes: bytes,
+    instruction: str,
+    preview_text: str = "",
+    target_format: str | None = None,
+) -> tuple[str, bytes, SandboxExecutionResult]:
+    """Transform an uploaded CSV/XLSX file in the isolated sandbox and return output bytes."""
+    import csv
+    import io
+
+    from app.services.artifact_generator import _render_xlsx_bytes
+
+    src_ext = Path(file_name).suffix.lower()
+    csv_input_bytes = _xlsx_bytes_to_csv_bytes(file_bytes) if src_ext == ".xlsx" else file_bytes
+
+    out_ext = (
+        target_format.lower().lstrip(".")
+        if target_format
+        else ("xlsx" if src_ext == ".xlsx" else "csv")
+    )
+    if out_ext not in {"csv", "xlsx"}:
+        out_ext = "csv"
+
+    user_prompt = (
+        f"Input file: `data.csv` (original name: {file_name})\n"
+        f"Output file: `output.csv`\n"
+        f"Transformation instruction: {instruction}\n\n"
+        f"Schema & sample rows:\n{preview_text[:3000]}"
+    )
+    raw_code = call_gemini_api(
+        system_prompt=TRANSFORM_DATA_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        chat_history=[],
+    )
+    code = extract_python_code(raw_code)
+    res = execute_python_in_sandbox(
+        code=code,
+        files={"data.csv": csv_input_bytes},
+        output_file="output.csv",
+    )
+    out_bytes = res.output_bytes
+    if res.success and out_bytes and out_ext == "xlsx":
+        reader = csv.reader(io.StringIO(out_bytes.decode("utf-8", errors="replace")))
+        rows = list(reader)
+        headers = rows[0] if rows else []
+        body = rows[1:] if len(rows) > 1 else []
+        out_bytes = _render_xlsx_bytes(headers, body)
+    stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", Path(file_name).stem).strip("-") or "sheet"
+    export_name = f"{stem}-edited.{out_ext}"
+    return export_name, out_bytes, res
+
 
