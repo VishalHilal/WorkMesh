@@ -115,8 +115,14 @@ def supervisor_node(state: AgentState) -> dict[str, Any]:
             "final_response": "Hello! I am your WorkMesh AI Assistant. I can help search company policies, answer questions from documents, or draft office communications. How can I help you?",
         }
 
+    has_attached_docs = bool(state.get("document_ids"))
+
     # Invoke Gemini router
-    user_prompt = f"User Request: {query}\nIteration: {iteration}"
+    user_prompt = (
+        f"User Request: {query}\n"
+        f"Attached/Scoped Documents: {'Yes' if has_attached_docs else 'No'}\n"
+        f"Iteration: {iteration}"
+    )
     try:
         raw_decision = call_gemini_api(
             system_prompt=SUPERVISOR_SYSTEM_PROMPT,
@@ -125,6 +131,10 @@ def supervisor_node(state: AgentState) -> dict[str, Any]:
         chosen_route = parse_supervisor_route(raw_decision)
     except Exception as exc:  # noqa: BLE001
         logger.error("Supervisor routing error: %s. Defaulting to knowledge_agent", exc)
+        chosen_route = "knowledge_agent"
+
+    # Never short-circuit to FINISH when documents are explicitly attached/scoped
+    if has_attached_docs and chosen_route == "FINISH":
         chosen_route = "knowledge_agent"
 
     logger.info("Supervisor decided next route: %s for query: %s", chosen_route, query[:50])
