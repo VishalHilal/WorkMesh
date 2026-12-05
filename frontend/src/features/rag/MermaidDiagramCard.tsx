@@ -1,12 +1,21 @@
 import { useEffect, useId, useState } from 'react'
 import mermaid from 'mermaid'
-import { Check, Code2, Copy, Download, Eye, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, Code2, Copy, Download, Eye, Loader2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 
 interface MermaidDiagramCardProps {
   chart: string
 }
 
 let mermaidInitialized = false
+const svgCache = new Map<string, string>()
+
+function cacheSvg(key: string, svg: string) {
+  if (svgCache.size >= 100) {
+    const firstKey = svgCache.keys().next().value
+    if (firstKey !== undefined) svgCache.delete(firstKey)
+  }
+  svgCache.set(key, svg)
+}
 
 function ensureMermaidInitialized() {
   if (mermaidInitialized) return
@@ -32,16 +41,17 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
 
 export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
   const reactId = useId()
-  const [svg, setSvg] = useState<string>('')
+  const trimmedChart = chart.trim()
+  const [svg, setSvg] = useState<string>(() => svgCache.get(trimmedChart) ?? '')
   const [error, setError] = useState<string | null>(null)
   const [showCode, setShowCode] = useState(false)
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState(1)
-
-  const trimmedChart = chart.trim()
+  const [downloadingFormat, setDownloadingFormat] = useState<'svg' | 'png' | null>(null)
+  const [downloadedFormat, setDownloadedFormat] = useState<'svg' | 'png' | null>(null)
 
   useEffect(() => {
-    if (!trimmedChart) return undefined
+    if (!trimmedChart || svgCache.has(trimmedChart)) return undefined
     let cancelled = false
 
     ensureMermaidInitialized()
@@ -51,6 +61,7 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
       .render(safeId, trimmedChart)
       .then((result) => {
         if (!cancelled) {
+          cacheSvg(trimmedChart, result.svg)
           setSvg(result.svg)
           setError(null)
         }
@@ -67,7 +78,7 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
     }
   }, [trimmedChart, reactId])
 
-  const effectiveSvg = trimmedChart ? svg : ''
+  const effectiveSvg = trimmedChart ? (svgCache.get(trimmedChart) ?? svg) : ''
   const effectiveError = trimmedChart ? error : 'Empty Mermaid diagram.'
 
   const handleCopy = async () => {
@@ -80,14 +91,25 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
     }
   }
 
+  const markDownloaded = (fmt: 'svg' | 'png') => {
+    setDownloadingFormat(null)
+    setDownloadedFormat(fmt)
+    window.setTimeout(() => {
+      setDownloadedFormat((curr) => (curr === fmt ? null : curr))
+    }, 1800)
+  }
+
   const handleDownloadSvg = () => {
-    if (!effectiveSvg) return
+    if (!effectiveSvg || downloadingFormat) return
+    setDownloadingFormat('svg')
     const blob = new Blob([effectiveSvg], { type: 'image/svg+xml;charset=utf-8' })
     triggerBlobDownload(blob, 'workmesh-diagram.svg')
+    markDownloaded('svg')
   }
 
   const handleDownloadPng = () => {
-    if (!effectiveSvg) return
+    if (!effectiveSvg || downloadingFormat) return
+    setDownloadingFormat('png')
     const svgBlob = new Blob([effectiveSvg], { type: 'image/svg+xml;charset=utf-8' })
     const svgUrl = URL.createObjectURL(svgBlob)
     const img = new Image()
@@ -108,15 +130,20 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
         canvas.toBlob((pngBlob) => {
           if (pngBlob) {
             triggerBlobDownload(pngBlob, 'workmesh-diagram.png')
+            markDownloaded('png')
+          } else {
+            setDownloadingFormat(null)
           }
           URL.revokeObjectURL(svgUrl)
         }, 'image/png')
       } else {
+        setDownloadingFormat(null)
         URL.revokeObjectURL(svgUrl)
       }
     }
 
     img.onerror = () => {
+      setDownloadingFormat(null)
       URL.revokeObjectURL(svgUrl)
     }
     img.src = svgUrl
@@ -207,18 +234,32 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
               <button
                 type="button"
                 onClick={handleDownloadSvg}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/70 transition-colors cursor-pointer"
+                disabled={downloadingFormat !== null}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/70 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <Download className="w-3.5 h-3.5" />
-                SVG
+                {downloadingFormat === 'svg' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : downloadedFormat === 'svg' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {downloadingFormat === 'svg' ? 'Exporting…' : downloadedFormat === 'svg' ? 'Saved' : 'SVG'}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadPng}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer"
+                disabled={downloadingFormat !== null}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <Download className="w-3.5 h-3.5" />
-                PNG
+                {downloadingFormat === 'png' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : downloadedFormat === 'png' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {downloadingFormat === 'png' ? 'Exporting…' : downloadedFormat === 'png' ? 'Saved' : 'PNG'}
               </button>
             </>
           )}
@@ -236,6 +277,8 @@ export function MermaidDiagramCard({ chart }: MermaidDiagramCardProps) {
             dangerouslySetInnerHTML={{ __html: effectiveSvg }}
           />
         </div>
+      ) : !showCode && !effectiveError ? (
+        <div className="p-4 text-xs text-slate-400 bg-white">Rendering diagram…</div>
       ) : (
         <div className="bg-slate-900 text-slate-100 p-3.5 overflow-x-auto">
           {effectiveError && (

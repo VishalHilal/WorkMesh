@@ -150,3 +150,22 @@ def test_supervisor_handles_llm_exception_gracefully():
         # Fallback to knowledge_agent
         assert result["route"] == "knowledge_agent"
         assert result["iteration_count"] == 1
+
+
+def test_supervisor_overrides_finish_when_documents_attached():
+    state: AgentState = {
+        "company_id": "company_test_123",
+        "query": "what is the name of the company ?",
+        "document_ids": ["doc_infosys_1"],
+        "iteration_count": 0,
+        "agent_path": [],
+    }
+
+    with patch(
+        "app.agents.supervisor.call_gemini_api",
+        return_value="FINISH",
+    ):
+        result = supervisor_node(state)
+
+        assert result["route"] == "knowledge_agent"
+        assert result["iteration_count"] == 1
