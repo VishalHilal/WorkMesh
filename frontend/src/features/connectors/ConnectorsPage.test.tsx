@@ -3,7 +3,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { ConnectorsPage } from './ConnectorsPage'
 
-const { mockRole } = vi.hoisted(() => ({ mockRole: { value: 'ADMIN' } }))
+const { mockRole, mockEmail } = vi.hoisted(() => ({
+  mockRole: { value: 'ADMIN' },
+  mockEmail: { value: 'alex@acme.com' },
+}))
 
 vi.mock('../../context', () => ({
   useAuth: () => ({
@@ -11,7 +14,7 @@ vi.mock('../../context', () => ({
       id: 'user_1',
       firstName: 'Alex',
       lastName: 'Chen',
-      email: 'alex@workmesh.test',
+      email: mockEmail.value,
       role: mockRole.value,
       companyId: 'comp_1',
     },
@@ -25,6 +28,7 @@ describe('ConnectorsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRole.value = 'ADMIN'
+    mockEmail.value = 'alex@acme.com'
   })
 
   it('filters available connectors using the search input', async () => {
@@ -237,5 +241,26 @@ describe('ConnectorsPage', () => {
         expect.objectContaining({ headers: expect.any(Object) })
       )
     })
+  })
+
+  it('shows read-only banner and disables connector actions for demo workspace users', async () => {
+    mockRole.value = 'MANAGER'
+    mockEmail.value = 'manager.eng@workmesh.test'
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: [] }),
+    }))
+
+    render(
+      <MemoryRouter>
+        <ConnectorsPage />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByTestId('demo-connectors-banner')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Create Your Own Workspace/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add MCP Server' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Connect GitHub' })).toBeDisabled()
   })
 })

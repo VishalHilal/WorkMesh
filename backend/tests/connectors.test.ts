@@ -4,11 +4,12 @@ import { app } from '../src/app.js'
 import { signAccessToken } from '../src/lib/auth.js'
 import { prisma } from '../src/lib/db.js'
 import { isSafeWebhookUrl } from '../src/routes/connector.routes.js'
-import { discoverMcpTools } from '../src/services/agent.service.js'
+import { discoverMcpTools, executeMcpTool } from '../src/services/agent.service.js'
 
 vi.mock('../src/services/agent.service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/services/agent.service.js')>()),
   discoverMcpTools: vi.fn(),
+  executeMcpTool: vi.fn(),
 }))
 
 vi.mock('../src/lib/db.js', () => ({
@@ -27,6 +28,13 @@ vi.mock('../src/lib/db.js', () => ({
       findFirst: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+    },
+    company: {
+      findUnique: vi.fn().mockResolvedValue({ slug: 'acme-corp' }),
+    },
+    mcpActionApproval: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
     },
     auditLog: {
       create: vi.fn().mockResolvedValue({ id: 'audit_1' }),
@@ -47,6 +55,13 @@ const mockPrisma = prisma as unknown as {
     findFirst: ReturnType<typeof vi.fn>
     update: ReturnType<typeof vi.fn>
     delete: ReturnType<typeof vi.fn>
+  }
+  mcpActionApproval: {
+    findUnique: ReturnType<typeof vi.fn>
+    update: ReturnType<typeof vi.fn>
+  }
+  company: {
+    findUnique: ReturnType<typeof vi.fn>
   }
 }
 
@@ -338,5 +353,113 @@ describe('Workspace Outbox & Webhook Connector API', () => {
       .set('Authorization', `Bearer ${adminToken}`)
     expect(adminRes.status).toBe(503)
     expect(adminRes.body.error.code).toBe('OAUTH_NOT_CONFIGURED')
+  })
+
+  it('POST /api/v1/connectors/mcp/actions/approve executes tool with edited arguments and enforces single-use', async () => {
+    mockPrisma.mcpActionApproval.findUnique.mockResolvedValueOnce({
+      id: 'mcp_act_1',
+      companyId: 'company_alpha',
+      userId: 'user_emp_1',
+      serverId: 'mcp_1',
+      approvalToken: 'tok-approve-1',
+      toolName: 'create_issue',
+      arguments: { title: 'Draft title', body: 'Details' },
+      status: 'PENDING',
+      server: {
+        id: 'mcp_1',
+        name: 'Engineering GitHub',
+        provider: 'github',
+        serverUrl: 'https://8.8.8.8/mcp',
+        transport: 'streamable_http',
+        authToken: 'oauth-token',
+        isActive: true,
+      },
+    })
+    vi.mocked(executeMcpTool).mockResolvedValueOnce({
+      tool_name: 'create_issue',
+      result_text: '{"html_url": "https://github.com/org/repo/issues/42"}',
+      summary: 'Created GitHub issue #42.',
+    })
+    mockPrisma.mcpActionApproval.update.mockResolvedValueOnce({ id: 'mcp_act_1', status: 'APPROVED' })
+
+    const res = await request(app)
+      .post('/api/v1/connectors/mcp/actions/approve')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        approval_token: 'tok-approve-1',
+        arguments: { title: 'Edited title', body: 'Details' },
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.status).toBe('APPROVED')
+    expect(res.body.data.summary).toBe('Created GitHub issue #42.')
+    expect(executeMcpTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tool_name: 'create_issue',
+        arguments: { title: 'Edited title', body: 'Details' },
+      })
+    )
+
+    mockPrisma.mcpActionApproval.findUnique.mockResolvedValueOnce({
+      id: 'mcp_act_1',
+      companyId: 'company_alpha',
+      userId: 'user_emp_1',
+      approvalToken: 'tok-approve-1',
+      toolName: 'create_issue',
+      status: 'APPROVED',
+      server: { id: 'mcp_1', isActive: true },
+    })
+
+    const dupRes = await request(app)
+      .post('/api/v1/connectors/mcp/actions/approve')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({ approval_token: 'tok-approve-1' })
+
+    expect(dupRes.status).toBe(409)
+  })
+
+  it('POST /api/v1/connectors/mcp/actions/reject marks action rejected without executing', async () => {
+    mockPrisma.mcpActionApproval.findUnique.mockResolvedValueOnce({
+      id: 'mcp_act_2',
+      companyId: 'company_alpha',
+      userId: 'user_emp_1',
+      serverId: 'mcp_1',
+      approvalToken: 'tok-reject-1',
+      toolName: 'slack_post_message',
+      status: 'PENDING',
+    })
+    mockPrisma.mcpActionApproval.update.mockResolvedValueOnce({ id: 'mcp_act_2', status: 'REJECTED' })
+
+    const res = await request(app)
+      .post('/api/v1/connectors/mcp/actions/reject')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({ approval_token: 'tok-reject-1' })
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.status).toBe('REJECTED')
+    expect(mockPrisma.mcpActionApproval.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'mcp_act_2' },
+        data: { status: 'REJECTED' },
+      })
+    )
+  })
+
+  it('blocks connector mutations with 403 DEMO_WORKSPACE_READ_ONLY for the shared demo workspace', async () => {
+    mockPrisma.company.findUnique.mockResolvedValueOnce({ slug: 'workmesh-tech' })
+
+    const res = await request(app)
+      .post('/api/v1/connectors/mcp')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: 'Personal GitHub',
+        provider: 'github',
+        serverUrl: 'https://8.8.8.8/mcp',
+        transport: 'streamable_http',
+      })
+
+    expect(res.status).toBe(403)
+    expect(res.body.error.code).toBe('DEMO_WORKSPACE_READ_ONLY')
+    expect(mockPrisma.mcpServer.create).not.toHaveBeenCalled()
   })
 })

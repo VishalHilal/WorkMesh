@@ -14,6 +14,17 @@ export interface EmailDraftPayload {
   cc: string[]
 }
 
+export interface McpApprovalPayload {
+  approval_token: string
+  server_id: string
+  server_name: string
+  provider?: string
+  tool_name: string
+  tool_description?: string
+  arguments: Record<string, unknown>
+  input_schema?: Record<string, unknown>
+}
+
 export interface ArtifactPayload {
   file_name: string
   mime_type: string
@@ -46,6 +57,7 @@ export interface ChatMessage {
   iterations?: number
   mode?: 'rag' | 'agent'
   draft_payload?: EmailDraftPayload
+  mcp_approval_payload?: McpApprovalPayload
   artifact_payload?: ArtifactPayload
 }
 
@@ -93,6 +105,7 @@ export interface RagChatResponse {
     iterations?: number
     mode?: 'rag' | 'agent'
     draft_payload?: EmailDraftPayload
+    mcp_approval_payload?: McpApprovalPayload
     artifact_payload?: ArtifactPayload
   }
   meta: {
