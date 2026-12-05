@@ -55,6 +55,17 @@ export interface ArtifactPayload {
   content_base64: string
 }
 
+export interface McpApprovalPayload {
+  approval_token: string
+  server_id: string
+  server_name: string
+  provider?: string
+  tool_name: string
+  tool_description?: string
+  arguments: Record<string, unknown>
+  input_schema?: Record<string, unknown>
+}
+
 export interface AgentRunResponseData {
   answer: string
   agent_handled: 'knowledge_agent' | 'office_agent' | 'supervisor' | string
@@ -65,6 +76,7 @@ export interface AgentRunResponseData {
   pending_approval?: boolean | undefined
   approval_token?: string | null | undefined
   draft_payload?: EmailDraftPayload | null | undefined
+  mcp_approval_payload?: McpApprovalPayload | null | undefined
   artifact_payload?: ArtifactPayload | null | undefined
 }
 
@@ -323,6 +335,90 @@ export async function extractUserMemories(query: string): Promise<ExtractedMemor
     return Array.isArray(json.data) ? json.data : []
   } catch {
     return []
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+export interface McpExecutePayload {
+  server_url: string
+  transport: string
+  auth_token?: string | null | undefined
+  server_name: string
+  tool_name: string
+  arguments: Record<string, unknown>
+}
+
+export interface McpExecuteResult {
+  tool_name: string
+  result_text: string
+  summary: string
+}
+
+/**
+ * Execute an approved remote MCP write tool via the Python AI service.
+ */
+export async function executeMcpTool(payload: McpExecutePayload): Promise<McpExecuteResult> {
+  const url = `${env.AI_SERVICE_URL}/api/v1/mcp/execute`
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 35000)
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Key': env.INTERNAL_API_KEY,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+
+    if (!response.ok) {
+      let errorDetail = `AI MCP execution error (HTTP ${response.status})`
+      try {
+        const errJson = (await response.json()) as { detail?: string; message?: string }
+        if (errJson.detail) errorDetail = errJson.detail
+        else if (errJson.message) errorDetail = errJson.message
+      } catch {
+        // ignore parse errors
+      }
+      throw new AgentServiceError(
+        errorDetail,
+        response.status === 401 ? 500 : response.status,
+        'MCP_EXECUTION_ERROR'
+      )
+    }
+
+    const responseData = (await response.json()) as {
+      success: boolean
+      data: McpExecuteResult
+    }
+
+    if (!responseData.success || !responseData.data) {
+      throw new AgentServiceError('Invalid response payload from AI MCP execution service', 502)
+    }
+
+    return responseData.data
+  } catch (err: unknown) {
+    if (err instanceof AgentServiceError) {
+      throw err
+    }
+
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new AgentServiceError(
+        'MCP tool execution timed out after 35 seconds',
+        504,
+        'MCP_EXECUTION_TIMEOUT'
+      )
+    }
+
+    const message = err instanceof Error ? err.message : 'Unknown network failure'
+    throw new AgentServiceError(
+      `Unable to communicate with AI MCP execution service at ${env.AI_SERVICE_URL}: ${message}`,
+      503,
+      'AI_SERVICE_UNAVAILABLE'
+    )
   } finally {
     clearTimeout(timeoutId)
   }

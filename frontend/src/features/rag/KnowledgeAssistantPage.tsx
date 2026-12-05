@@ -39,6 +39,7 @@ import { AppShell } from '../../components/AppShell'
 import { DocumentUploadModal } from '../documents/DocumentUploadModal'
 import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
+import { McpApprovalPanel } from './McpApprovalPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
 import { ArtifactDownloadCard } from './ArtifactDownloadCard'
 import { MermaidDiagramCard } from './MermaidDiagramCard'
@@ -571,6 +572,9 @@ export function KnowledgeAssistantPage() {
                         iterations: doneData.iterations,
                         mode: doneData.mode || chatMode,
                         ...(doneData.draft_payload ? { draft_payload: doneData.draft_payload } : {}),
+                        ...(doneData.mcp_approval_payload
+                          ? { mcp_approval_payload: doneData.mcp_approval_payload }
+                          : {}),
                         ...(doneData.artifact_payload
                           ? { artifact_payload: doneData.artifact_payload }
                           : {}),
@@ -622,6 +626,9 @@ export function KnowledgeAssistantPage() {
         iterations: result.data.iterations,
         mode: result.data.mode || chatMode,
         ...(result.data.draft_payload ? { draft_payload: result.data.draft_payload } : {}),
+        ...(result.data.mcp_approval_payload
+          ? { mcp_approval_payload: result.data.mcp_approval_payload }
+          : {}),
         ...(result.data.artifact_payload ? { artifact_payload: result.data.artifact_payload } : {}),
       }
 
@@ -1075,6 +1082,14 @@ export function KnowledgeAssistantPage() {
                     {message.draft_payload && (
                       <EmailDraftPanel
                         draft={message.draft_payload}
+                        accessToken={accessToken ?? ''}
+                      />
+                    )}
+
+                    {/* Inline MCP Write-Action Approval Panel */}
+                    {message.mcp_approval_payload && (
+                      <McpApprovalPanel
+                        action={message.mcp_approval_payload}
                         accessToken={accessToken ?? ''}
                       />
                     )}

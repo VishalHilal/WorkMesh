@@ -8,9 +8,31 @@ import { prisma } from '../lib/db.js'
 import { recordAuditEvent } from '../lib/audit.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { requireRole } from '../middleware/role.middleware.js'
-import { discoverMcpTools, AgentServiceError } from '../services/agent.service.js'
+import type { Prisma } from '@prisma/client'
+import { discoverMcpTools, executeMcpTool, AgentServiceError } from '../services/agent.service.js'
 
 const connectorRouter = Router()
+
+const DEMO_WORKSPACE_SLUG = 'workmesh-tech'
+
+async function rejectIfDemoWorkspace(companyId: string, res: Response): Promise<boolean> {
+  const company = await prisma.company?.findUnique({
+    where: { id: companyId },
+    select: { slug: true },
+  })
+  if (company?.slug === DEMO_WORKSPACE_SLUG) {
+    res.status(403).json({
+      error: {
+        code: 'DEMO_WORKSPACE_READ_ONLY',
+        message:
+          'Connectors are read-only in the shared demo workspace. Create your own workspace to connect external integrations.',
+      },
+      meta: { timestamp: new Date().toISOString() },
+    })
+    return true
+  }
+  return false
+}
 
 interface OAuthProviderConfig {
   label: string
@@ -249,8 +271,12 @@ connectorRouter.get('/oauth/providers', (_req: Request, res: Response) => {
 connectorRouter.get(
   '/oauth/:provider/start',
   requireRole('ADMIN', 'SUPER_ADMIN', 'MANAGER'),
-  (req: Request, res: Response): void => {
-    const provider = String(req.params.provider || '').toLowerCase()
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
+
+      const provider = String(req.params.provider || '').toLowerCase()
     const config = OAUTH_PROVIDERS[provider]
     if (!config) {
       res.status(404).json({
@@ -274,7 +300,6 @@ connectorRouter.get(
       return
     }
 
-    const companyId = getAuthenticatedCompanyId(req)
     const userId = req.user!.userId
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
     const state = jwt.sign(
@@ -297,6 +322,9 @@ connectorRouter.get(
       success: true,
       data: { authUrl: `${config.authorizeUrl}?${params.toString()}` },
     })
+    } catch (err) {
+      next(err)
+    }
   }
 )
 
@@ -436,6 +464,7 @@ connectorRouter.put(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       const userId = req.user!.userId
 
       const parsed = webhookSchema.safeParse(req.body)
@@ -503,6 +532,7 @@ connectorRouter.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       await prisma.workspaceConnector.deleteMany({ where: { companyId } })
       res.status(200).json({ success: true })
     } catch (err) {
@@ -597,6 +627,7 @@ connectorRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       const userId = req.user!.userId
 
       const parsed = createMcpServerSchema.safeParse(req.body)
@@ -662,6 +693,7 @@ connectorRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       const userId = req.user!.userId
       const id = req.params.id as string
 
@@ -738,6 +770,7 @@ connectorRouter.patch(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       const id = req.params.id as string
 
       const existing = await prisma.mcpServer.findFirst({
@@ -816,6 +849,7 @@ connectorRouter.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = getAuthenticatedCompanyId(req)
+      if (await rejectIfDemoWorkspace(companyId, res)) return
       const userId = req.user!.userId
       const id = req.params.id as string
 
@@ -844,6 +878,233 @@ connectorRouter.delete(
       }).catch(() => {})
 
       res.status(200).json({ success: true })
+    } catch (err) {
+      next(err)
+    }
+  }
+)
+
+const mcpActionDecisionSchema = z.object({
+  approval_token: z.string().trim().min(1, 'Approval token is required').max(255),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+})
+
+/**
+ * POST /api/v1/connectors/mcp/actions/approve
+ * Approve and execute a pending write/mutating MCP tool call.
+ */
+connectorRouter.post(
+  '/mcp/actions/approve',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const companyId = getAuthenticatedCompanyId(req)
+      const userId = req.user!.userId
+      const parsed = mcpActionDecisionSchema.safeParse(req.body)
+
+      if (!parsed.success) {
+        res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: parsed.error.issues[0]?.message ?? 'Invalid approval request.',
+            details: parsed.error.flatten().fieldErrors,
+          },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      const approval = await prisma.mcpActionApproval.findUnique({
+        where: { approvalToken: parsed.data.approval_token },
+        include: {
+          server: {
+            select: {
+              id: true,
+              name: true,
+              provider: true,
+              serverUrl: true,
+              transport: true,
+              authToken: true,
+              isActive: true,
+            },
+          },
+        },
+      })
+
+      if (!approval || approval.companyId !== companyId || approval.userId !== userId) {
+        res.status(404).json({
+          error: { code: 'NOT_FOUND', message: 'Pending MCP action not found.' },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      if (approval.status !== 'PENDING') {
+        res.status(409).json({
+          error: {
+            code: 'ALREADY_PROCESSED',
+            message: `This MCP action has already been ${approval.status.toLowerCase()}.`,
+          },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      if (!approval.server || !approval.server.isActive) {
+        res.status(400).json({
+          error: {
+            code: 'MCP_SERVER_INACTIVE',
+            message: 'The target MCP server is inactive or no longer connected.',
+          },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      const finalArguments =
+        parsed.data.arguments ?? ((approval.arguments as Record<string, unknown>) || {})
+
+      try {
+        const result = await executeMcpTool({
+          server_url: approval.server.serverUrl,
+          transport: approval.server.transport,
+          auth_token: approval.server.authToken,
+          server_name: approval.server.name,
+          tool_name: approval.toolName,
+          arguments: finalArguments,
+        })
+
+        await prisma.mcpActionApproval.update({
+          where: { id: approval.id },
+          data: {
+            status: 'APPROVED',
+            arguments: finalArguments as Prisma.InputJsonValue,
+            resultText: result.result_text,
+          },
+        })
+
+        recordAuditEvent({
+          companyId,
+          userId,
+          action: 'MCP_ACTION_APPROVED',
+          entityType: 'McpActionApproval',
+          entityId: approval.id,
+          details: {
+            serverId: approval.serverId,
+            serverName: approval.server.name,
+            toolName: approval.toolName,
+          },
+          ipAddress: req.ip ?? null,
+        }).catch(() => {})
+
+        res.status(200).json({
+          success: true,
+          data: {
+            status: 'APPROVED',
+            approval_token: approval.approvalToken,
+            server_name: approval.server.name,
+            tool_name: approval.toolName,
+            result_text: result.result_text,
+            summary: result.summary,
+          },
+        })
+      } catch (execErr: unknown) {
+        const errMessage =
+          execErr instanceof Error ? execErr.message : 'Failed to execute remote MCP tool.'
+        await prisma.mcpActionApproval
+          .update({
+            where: { id: approval.id },
+            data: { status: 'FAILED', resultText: errMessage },
+          })
+          .catch(() => {})
+
+        if (execErr instanceof AgentServiceError) {
+          res.status(execErr.statusCode).json({
+            error: { code: execErr.code, message: execErr.message },
+            meta: { timestamp: new Date().toISOString() },
+          })
+          return
+        }
+        throw execErr
+      }
+    } catch (err) {
+      next(err)
+    }
+  }
+)
+
+/**
+ * POST /api/v1/connectors/mcp/actions/reject
+ * Reject a pending write/mutating MCP tool call without executing it.
+ */
+connectorRouter.post(
+  '/mcp/actions/reject',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const companyId = getAuthenticatedCompanyId(req)
+      const userId = req.user!.userId
+      const parsed = mcpActionDecisionSchema.safeParse(req.body)
+
+      if (!parsed.success) {
+        res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: parsed.error.issues[0]?.message ?? 'Invalid rejection request.',
+            details: parsed.error.flatten().fieldErrors,
+          },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      const approval = await prisma.mcpActionApproval.findUnique({
+        where: { approvalToken: parsed.data.approval_token },
+      })
+
+      if (!approval || approval.companyId !== companyId || approval.userId !== userId) {
+        res.status(404).json({
+          error: { code: 'NOT_FOUND', message: 'Pending MCP action not found.' },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      if (approval.status !== 'PENDING') {
+        res.status(409).json({
+          error: {
+            code: 'ALREADY_PROCESSED',
+            message: `This MCP action has already been ${approval.status.toLowerCase()}.`,
+          },
+          meta: { timestamp: new Date().toISOString() },
+        })
+        return
+      }
+
+      await prisma.mcpActionApproval.update({
+        where: { id: approval.id },
+        data: { status: 'REJECTED' },
+      })
+
+      recordAuditEvent({
+        companyId,
+        userId,
+        action: 'MCP_ACTION_REJECTED',
+        entityType: 'McpActionApproval',
+        entityId: approval.id,
+        details: {
+          serverId: approval.serverId,
+          toolName: approval.toolName,
+        },
+        ipAddress: req.ip ?? null,
+      }).catch(() => {})
+
+      res.status(200).json({
+        success: true,
+        data: {
+          status: 'REJECTED',
+          approval_token: approval.approvalToken,
+          tool_name: approval.toolName,
+        },
+      })
     } catch (err) {
       next(err)
     }

@@ -463,6 +463,22 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         }
       }
 
+      if (agentResult.mcp_approval_payload && agentResult.approval_token) {
+        await prisma.mcpActionApproval
+          ?.create({
+            data: {
+              companyId,
+              userId,
+              serverId: agentResult.mcp_approval_payload.server_id,
+              approvalToken: agentResult.approval_token,
+              toolName: agentResult.mcp_approval_payload.tool_name,
+              arguments: agentResult.mcp_approval_payload.arguments as Prisma.InputJsonValue,
+              status: 'PENDING',
+            },
+          })
+          .catch(() => {})
+      }
+
       chatData = {
         query,
         answer: agentResult.answer,
@@ -474,7 +490,12 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         agentSteps: agentResult.agent_steps || [],
         iterations: agentResult.iterations,
         mode: 'agent',
+        ...(agentResult.pending_approval ? { pending_approval: true } : {}),
+        ...(agentResult.approval_token ? { approval_token: agentResult.approval_token } : {}),
         ...(persistedDraftPayload ? { draft_payload: persistedDraftPayload } : {}),
+        ...(agentResult.mcp_approval_payload
+          ? { mcp_approval_payload: agentResult.mcp_approval_payload }
+          : {}),
         ...(agentResult.artifact_payload ? { artifact_payload: agentResult.artifact_payload } : {}),
       }
     } else {
@@ -877,6 +898,36 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
             body: draftObj.body,
             cc: draftObj.cc ?? [],
           }
+        }
+
+        const mcpApprovalObj = parsed.mcp_approval_payload as
+          | {
+              approval_token?: string
+              server_id: string
+              server_name: string
+              provider?: string
+              tool_name: string
+              tool_description?: string
+              arguments: Record<string, unknown>
+              input_schema?: Record<string, unknown>
+            }
+          | null
+          | undefined
+
+        if (mcpApprovalObj && approvalToken) {
+          await prisma.mcpActionApproval
+            ?.create({
+              data: {
+                companyId,
+                userId,
+                serverId: mcpApprovalObj.server_id,
+                approvalToken,
+                toolName: mcpApprovalObj.tool_name,
+                arguments: (mcpApprovalObj.arguments ?? {}) as Prisma.InputJsonValue,
+                status: 'PENDING',
+              },
+            })
+            .catch(() => {})
         }
 
         const finalAnswer = typeof parsed.answer === 'string' ? parsed.answer : ''
