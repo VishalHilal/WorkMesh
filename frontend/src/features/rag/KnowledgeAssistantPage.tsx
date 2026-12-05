@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
+import { isValidElement, useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -42,6 +42,7 @@ import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
 import { ArtifactDownloadCard } from './ArtifactDownloadCard'
+import { MermaidDiagramCard } from './MermaidDiagramCard'
 import { useVoiceInteraction } from './useVoiceInteraction'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
 
@@ -940,11 +941,33 @@ export function KnowledgeAssistantPage() {
                           ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1">{children}</ul>,
                           ol: ({ children }) => <ol className="list-decimal pl-5 mb-3 space-y-1">{children}</ol>,
                           li: ({ children }) => <li className="pl-0.5">{children}</li>,
-                          code: ({ children }) => (
-                            <code className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-800 font-mono text-[11px]">
-                              {children}
-                            </code>
-                          ),
+                          pre: ({ children }) => {
+                            if (
+                              isValidElement<{ className?: string }>(children) &&
+                              children.props?.className?.includes('language-mermaid')
+                            ) {
+                              return <>{children}</>
+                            }
+                            return (
+                              <pre className="my-3 overflow-x-auto rounded-xl bg-slate-900 p-3.5 text-slate-100 text-xs font-mono">
+                                {children}
+                              </pre>
+                            )
+                          },
+                          code: ({ className, children }) => {
+                            const match = /language-(\w+)/.exec(className || '')
+                            if (match?.[1] === 'mermaid') {
+                              return <MermaidDiagramCard chart={String(children).replace(/\n$/, '')} />
+                            }
+                            if (match) {
+                              return <code className={className}>{children}</code>
+                            }
+                            return (
+                              <code className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-800 font-mono text-[11px]">
+                                {children}
+                              </code>
+                            )
+                          },
                         }}
                       >
                         {formatMarkdownWithCitations(message.content, message.citations)}
