@@ -21,6 +21,15 @@ export interface RagChatPayload {
   chat_history?: ChatMessage[] | undefined
   document_ids?: string[] | undefined
   user_memories?: string[] | undefined
+  mcp_servers?: Array<{
+    id: string
+    name: string
+    provider: string
+    server_url: string
+    transport: string
+    auth_token?: string | null
+    discovered_tools: Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>
+  }> | undefined
 }
 
 export interface RagAgentStep {

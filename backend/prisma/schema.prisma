@@ -60,6 +60,7 @@ model Company {
   generatedReports    GeneratedReport[]
   workspaceConnector  WorkspaceConnector?
   userMemories        UserMemory[]
+  mcpServers          McpServer[]
 
   @@map("companies")
 }
@@ -245,4 +246,24 @@ model UserMemory {
 
   @@index([companyId, userId, updatedAt(sort: Desc)])
   @@map("user_memories")
+}
+
+model McpServer {
+  id               String    @id @default(cuid())
+  companyId        String
+  name             String
+  provider         String    @default("custom")
+  serverUrl        String
+  transport        String    @default("streamable_http")
+  authToken        String?
+  discoveredTools  Json      @default("[]")
+  isActive         Boolean   @default(true)
+  lastDiscoveredAt DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, isActive])
+  @@map("mcp_servers")
 }

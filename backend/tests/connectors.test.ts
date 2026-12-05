@@ -4,6 +4,12 @@ import { app } from '../src/app.js'
 import { signAccessToken } from '../src/lib/auth.js'
 import { prisma } from '../src/lib/db.js'
 import { isSafeWebhookUrl } from '../src/routes/connector.routes.js'
+import { discoverMcpTools } from '../src/services/agent.service.js'
+
+vi.mock('../src/services/agent.service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/services/agent.service.js')>()),
+  discoverMcpTools: vi.fn(),
+}))
 
 vi.mock('../src/lib/db.js', () => ({
   prisma: {
@@ -14,6 +20,13 @@ vi.mock('../src/lib/db.js', () => ({
       findUnique: vi.fn(),
       upsert: vi.fn(),
       deleteMany: vi.fn(),
+    },
+    mcpServer: {
+      findMany: vi.fn(),
+      create: vi.fn(),
+      findFirst: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
     },
     auditLog: {
       create: vi.fn().mockResolvedValue({ id: 'audit_1' }),
@@ -27,6 +40,13 @@ const mockPrisma = prisma as unknown as {
     findUnique: ReturnType<typeof vi.fn>
     upsert: ReturnType<typeof vi.fn>
     deleteMany: ReturnType<typeof vi.fn>
+  }
+  mcpServer: {
+    findMany: ReturnType<typeof vi.fn>
+    create: ReturnType<typeof vi.fn>
+    findFirst: ReturnType<typeof vi.fn>
+    update: ReturnType<typeof vi.fn>
+    delete: ReturnType<typeof vi.fn>
   }
 }
 
@@ -122,4 +142,177 @@ describe('Workspace Outbox & Webhook Connector API', () => {
     expect(res.status).toBe(200)
     expect(res.body.data.label).toBe('Engineering Discord')
   })
+
+  it('GET /api/v1/connectors/mcp scopes by company and never exposes authToken', async () => {
+    mockPrisma.mcpServer.findMany.mockResolvedValueOnce([{
+      id: 'mcp_1',
+      companyId: 'company_alpha',
+      name: 'Engineering GitHub',
+      provider: 'github',
+      serverUrl: 'https://8.8.8.8/mcp',
+      transport: 'streamable_http',
+      authToken: 'secret-token',
+      discoveredTools: [{ name: 'search_repositories', description: 'Search repositories' }],
+      isActive: true,
+      lastDiscoveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }])
+
+    const res = await request(app)
+      .get('/api/v1/connectors/mcp')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(res.status).toBe(200)
+    expect(mockPrisma.mcpServer.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { companyId: 'company_alpha' } })
+    )
+    expect(res.body.data[0].hasAuthToken).toBe(true)
+    expect(res.body.data[0]).not.toHaveProperty('authToken')
+  })
+
+  it('POST /api/v1/connectors/mcp forbids EMPLOYEE role', async () => {
+    const res = await request(app)
+      .post('/api/v1/connectors/mcp')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        name: 'Private MCP',
+        provider: 'custom',
+        serverUrl: 'https://8.8.8.8/mcp',
+        transport: 'streamable_http',
+      })
+
+    expect(res.status).toBe(403)
+    expect(mockPrisma.mcpServer.create).not.toHaveBeenCalled()
+  })
+
+  it('POST /api/v1/connectors/mcp rejects private targets and stores public HTTPS servers', async () => {
+    const privateRes = await request(app)
+      .post('/api/v1/connectors/mcp')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Unsafe', serverUrl: 'https://127.0.0.1/mcp' })
+
+    expect(privateRes.status).toBe(422)
+    expect(mockPrisma.mcpServer.create).not.toHaveBeenCalled()
+
+    mockPrisma.mcpServer.create.mockResolvedValueOnce({
+      id: 'mcp_2',
+      companyId: 'company_alpha',
+      name: 'Custom MCP',
+      provider: 'custom',
+      serverUrl: 'https://8.8.8.8/mcp',
+      transport: 'streamable_http',
+      authToken: 'secret-token',
+      discoveredTools: [],
+      isActive: true,
+      lastDiscoveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+
+    const publicRes = await request(app)
+      .post('/api/v1/connectors/mcp')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: 'Custom MCP',
+        provider: 'custom',
+        serverUrl: 'https://8.8.8.8/mcp',
+        authToken: 'secret-token',
+      })
+
+    expect(publicRes.status).toBe(201)
+    expect(publicRes.body.data.hasAuthToken).toBe(true)
+    expect(publicRes.body.data).not.toHaveProperty('authToken')
+    expect(mockPrisma.mcpServer.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ companyId: 'company_alpha', authToken: 'secret-token' }),
+      })
+    )
+  })
+
+
+  it('PATCH /api/v1/connectors/mcp/:id updates only a server owned by the authenticated company', async () => {
+    const existing = {
+      id: 'mcp_4',
+      companyId: 'company_alpha',
+      name: 'Engineering GitHub',
+      provider: 'github',
+      serverUrl: 'https://8.8.8.8/mcp',
+      transport: 'streamable_http',
+      authToken: null,
+      discoveredTools: [],
+      isActive: true,
+      lastDiscoveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
+    mockPrisma.mcpServer.findFirst.mockResolvedValueOnce(existing)
+    mockPrisma.mcpServer.update.mockResolvedValueOnce({ ...existing, isActive: false })
+
+    const res = await request(app)
+      .patch('/api/v1/connectors/mcp/mcp_4')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false })
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.isActive).toBe(false)
+    expect(mockPrisma.mcpServer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'mcp_4', companyId: 'company_alpha' } })
+    )
+  })
+
+  it('DELETE /api/v1/connectors/mcp/:id does not delete another company\'s server', async () => {
+    mockPrisma.mcpServer.findFirst.mockResolvedValueOnce(null)
+
+    const res = await request(app)
+      .delete('/api/v1/connectors/mcp/mcp_other_company')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(res.status).toBe(404)
+    expect(mockPrisma.mcpServer.delete).not.toHaveBeenCalled()
+    expect(mockPrisma.mcpServer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'mcp_other_company', companyId: 'company_alpha' } })
+    )
+  })
+
+  it('POST /api/v1/connectors/mcp/:id/discover proxies tools/list and persists the result', async () => {
+    const server = {
+      id: 'mcp_3',
+      companyId: 'company_alpha',
+      name: 'Engineering GitHub',
+      provider: 'github',
+      serverUrl: 'https://8.8.8.8/mcp',
+      transport: 'streamable_http',
+      authToken: 'secret-token',
+      discoveredTools: [],
+      isActive: true,
+      lastDiscoveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
+    const tools = [{ name: 'search_repositories', description: 'Search repositories', input_schema: {} }]
+    mockPrisma.mcpServer.findFirst.mockResolvedValueOnce(server)
+    vi.mocked(discoverMcpTools).mockResolvedValueOnce(tools)
+    mockPrisma.mcpServer.update.mockResolvedValueOnce({
+      ...server,
+      discoveredTools: tools,
+      lastDiscoveredAt: new Date(),
+    })
+
+    const res = await request(app)
+      .post('/api/v1/connectors/mcp/mcp_3/discover')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.tools).toEqual(tools)
+    expect(discoverMcpTools).toHaveBeenCalledWith({
+      server_url: server.serverUrl,
+      transport: server.transport,
+      auth_token: server.authToken,
+    })
+    expect(mockPrisma.mcpServer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'mcp_3', companyId: 'company_alpha' } })
+    )
+  })
+
 })

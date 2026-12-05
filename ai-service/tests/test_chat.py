@@ -84,3 +84,58 @@ def test_chat_endpoint_error_handling():
         response = client.post("/api/v1/chat", json=payload)
         assert response.status_code == 500
         assert "RAG chat pipeline failed" in response.json()["detail"]
+
+
+
+def test_chat_endpoint_routes_to_enabled_mcp_tool():
+    details = {"server_name": "Engineering GitHub", "tool_name": "search_repositories"}
+    payload = {
+        "company_id": "company_test_abc",
+        "query": "Find the WorkMesh repository",
+        "mcp_servers": [{
+            "id": "mcp_1",
+            "name": "Engineering GitHub",
+            "server_url": "https://8.8.8.8/mcp",
+            "transport": "streamable_http",
+            "discovered_tools": [{"name": "search_repositories", "description": "Search repositories"}],
+        }],
+    }
+
+    with (
+        patch("app.api.chat.get_engine"),
+        patch("app.api.chat.select_and_execute_mcp_tool", return_value=("Found WorkMesh.", details)) as execute,
+    ):
+        response = client.post("/api/v1/chat", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["answer"] == "Found WorkMesh."
+    assert response.json()["data"]["agent_steps"][0]["step"] == "mcp_tool"
+    execute.assert_called_once()
+
+
+def test_chat_stream_includes_mcp_steps_and_streams_tool_answer():
+    details = {"server_name": "Engineering GitHub", "tool_name": "search_repositories"}
+    payload = {
+        "company_id": "company_test_abc",
+        "query": "Find the WorkMesh repository",
+        "mcp_servers": [{
+            "id": "mcp_1",
+            "name": "Engineering GitHub",
+            "server_url": "https://8.8.8.8/mcp",
+            "transport": "streamable_http",
+            "discovered_tools": [{"name": "search_repositories", "description": "Search repositories"}],
+        }],
+    }
+
+    with patch(
+        "app.api.chat.select_and_execute_mcp_tool",
+        return_value=("Found WorkMesh.", details),
+    ):
+        response = client.post("/api/v1/chat/stream", json=payload)
+
+    assert response.status_code == 200
+    assert 'event: step' in response.text
+    assert '"step": "mcp_router"' in response.text
+    assert '"step": "mcp_tool"' in response.text
+    assert 'event: done' in response.text
+    assert "Found WorkMesh." in response.text

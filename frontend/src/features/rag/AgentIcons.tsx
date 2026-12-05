@@ -247,6 +247,18 @@ export function ApprovalIcon({ active, className }: AgentIconProps) {
   )
 }
 
+/** Remote MCP tool call: connected tool with a small execution spark */
+export function McpToolIcon({ active, className }: AgentIconProps) {
+  const reduced = usePrefersReducedMotion()
+  const animate = !!active && !reduced
+  return (
+    <Svg className={className}>
+      <path d="M14.5 6.5a4 4 0 0 0-5.7 5.6l-4.3 4.3a2 2 0 0 0 2.8 2.8l4.3-4.3a4 4 0 0 0 5.6-5.7l-2.5 2.5-2.8-2.8z" />
+      {animate && <circle cx="18.5" cy="5.5" r="1.5"><animate attributeName="r" values="1;2;1" dur="1s" repeatCount="indefinite" /></circle>}
+    </Svg>
+  )
+}
+
 /** Fallback for unknown steps: gear-like dot ring */
 export function GenericStepIcon({ active, className }: AgentIconProps) {
   const reduced = usePrefersReducedMotion()

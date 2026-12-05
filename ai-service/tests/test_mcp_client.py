@@ -1,0 +1,132 @@
+"""Tests for remote MCP discovery, tool-call routing and allow-listed execution."""
+
+import asyncio
+from unittest.mock import Mock
+
+import pytest
+
+from app.services import mcp_client
+
+
+def test_discover_remote_tools_uses_requested_transport_and_credentials(monkeypatch):
+    async def fake_discover(server_url, transport, auth_token):
+        return [{"name": "search", "description": "Search content", "input_schema": {}}]
+
+    monkeypatch.setattr(mcp_client, "_discover_tools_async", fake_discover)
+    result = mcp_client.discover_remote_tools(
+        "https://mcp.example.com/mcp", "sse", "secret-token"
+    )
+    assert result == [{"name": "search", "description": "Search content", "input_schema": {}}]
+
+
+def test_call_remote_tool_returns_remote_tool_output(monkeypatch):
+    async def fake_call(server_url, transport, tool_name, arguments, auth_token):
+        assert server_url == "https://mcp.example.com/mcp"
+        assert transport == "streamable_http"
+        assert tool_name == "create_issue"
+        assert arguments == {"title": "Fix login"}
+        assert auth_token == "token"
+        return "Created issue #42"
+
+    monkeypatch.setattr(mcp_client, "_call_tool_async", fake_call)
+    result = mcp_client.call_remote_tool(
+        "https://mcp.example.com/mcp", "streamable_http",
+        "create_issue", {"title": "Fix login"}, "token",
+    )
+    assert result == "Created issue #42"
+
+
+def test_selector_executes_only_a_discovered_tool(monkeypatch):
+    llm = Mock(side_effect=[
+        '{"use_mcp": true, "server_id": "srv-1", "tool_name": "search", "arguments": {"query": "docs"}}',
+        "Found three matching documents.",
+    ])
+    remote_call = Mock(return_value="3 matching documents")
+    monkeypatch.setattr(mcp_client, "call_gemini_api", llm)
+    monkeypatch.setattr(mcp_client, "call_remote_tool", remote_call)
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Search the connected knowledge source for docs",
+        [{
+            "id": "srv-1", "name": "Docs",
+            "server_url": "https://mcp.example.com/mcp",
+            "transport": "streamable_http", "auth_token": "secret",
+            "discovered_tools": [{"name": "search", "description": "Search docs"}],
+        }],
+    )
+
+    assert result is not None
+    answer, details = result
+    assert answer == "Found three matching documents."
+    assert details["tool_name"] == "search"
+    assert details["result_preview"] == "3 matching documents"
+    remote_call.assert_called_once_with(
+        server_url="https://mcp.example.com/mcp",
+        transport="streamable_http",
+        tool_name="search",
+        arguments={"query": "docs"},
+        auth_token="secret",
+    )
+
+
+def test_selector_cannot_invoke_a_tool_not_returned_by_discovery(monkeypatch):
+    monkeypatch.setattr(
+        mcp_client, "call_gemini_api",
+        Mock(return_value='{"use_mcp": true, "server_id": "srv-1", "tool_name": "delete_everything", "arguments": {}}'),
+    )
+    remote_call = Mock()
+    monkeypatch.setattr(mcp_client, "call_remote_tool", remote_call)
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Delete all records",
+        [{
+            "id": "srv-1", "name": "Docs",
+            "server_url": "https://mcp.example.com/mcp",
+            "transport": "streamable_http",
+            "discovered_tools": [{"name": "search", "description": "Search docs"}],
+        }],
+    )
+
+    assert result is None
+    remote_call.assert_not_called()
+
+
+def test_inactive_servers_are_not_available_for_selection(monkeypatch):
+    llm = Mock(return_value='{"use_mcp": true, "server_id": "srv-1", "tool_name": "search", "arguments": {}}')
+    monkeypatch.setattr(mcp_client, "call_gemini_api", llm)
+    remote_call = Mock()
+    monkeypatch.setattr(mcp_client, "call_remote_tool", remote_call)
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Search the docs",
+        [{
+            "id": "srv-1", "name": "Docs",
+            "server_url": "https://mcp.example.com/mcp",
+            "transport": "streamable_http", "is_active": False,
+            "discovered_tools": [{"name": "search", "description": "Search docs"}],
+        }],
+    )
+
+    assert result is None
+    llm.assert_not_called()
+    remote_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "server_url",
+    [
+        "http://8.8.8.8/mcp",
+        "https://127.0.0.1/mcp",
+        "https://10.0.0.5/mcp",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/mcp",
+        "https://[fd00::1]/mcp",
+    ],
+)
+def test_remote_mcp_url_rejects_non_https_and_non_public_addresses(server_url):
+    with pytest.raises(ValueError):
+        asyncio.run(mcp_client._validate_remote_mcp_url(server_url))
+
+
+def test_remote_mcp_url_accepts_public_https_ip():
+    asyncio.run(mcp_client._validate_remote_mcp_url("https://8.8.8.8/mcp"))

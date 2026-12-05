@@ -28,6 +28,7 @@ from app.services.guardrails import (
     validate_user_input,
 )
 from app.services.llm import stream_gemini_api
+from app.services.mcp_client import select_and_execute_mcp_tool
 from app.services.memory import build_memory_system_suffix
 from app.services.rag import stream_rag_pipeline
 
@@ -45,6 +46,50 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
     """Execute LangGraph supervisor and worker nodes with tenant boundary protection."""
     try:
         chat_history_dicts = [msg.model_dump() for msg in payload.chat_history]
+        guard = validate_user_input(payload.query)
+        mcp_error_step = None
+        if guard.allowed and payload.mcp_servers:
+            try:
+                mcp_result = select_and_execute_mcp_tool(
+                    payload.query,
+                    payload.mcp_servers,
+                    chat_history_dicts,
+                )
+                if mcp_result:
+                    answer, mcp_details = mcp_result
+                    return AgentRunResponse(
+                        success=True,
+                        data=AgentRunData(
+                            answer=answer,
+                            agent_handled="mcp_tool",
+                            agent_path=["supervisor", "mcp_tool"],
+                            agent_steps=[
+                                {
+                                    "step": "guardrail",
+                                    "label": "Input Guardrail",
+                                    "status": "passed",
+                                    "detail": "Query validated before external tool routing.",
+                                },
+                                {
+                                    "step": "mcp_tool",
+                                    "label": f"{mcp_details['server_name']} · {mcp_details['tool_name']}",
+                                    "status": "passed",
+                                    "detail": "Remote MCP tool executed successfully.",
+                                },
+                            ],
+                            citations=[],
+                            iterations=1,
+                        ),
+                    )
+            except Exception:
+                logger.exception("MCP tool execution failed for company '%s'", payload.company_id)
+                mcp_error_step = {
+                    "step": "mcp_tool",
+                    "label": "Remote MCP Tool",
+                    "status": "error",
+                    "detail": "The connected MCP tool could not be executed. Check the server connection and credentials.",
+                }
+
         result = run_agent_workflow(
             company_id=payload.company_id,
             query=payload.query,
@@ -52,6 +97,26 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
             document_ids=payload.document_ids,
             user_memories=payload.user_memories,
         )
+        if mcp_error_step:
+            result.setdefault("agent_steps", []).append(mcp_error_step)
+
+        if guard.allowed is False:
+            # The workflow returns its canonical refusal and blocked guardrail step.
+            return AgentRunResponse(
+                success=True,
+                data=AgentRunData(
+                    answer=result["answer"],
+                    agent_handled=result["agent_handled"],
+                    agent_path=result["agent_path"],
+                    agent_steps=result.get("agent_steps", []),
+                    citations=result["citations"],
+                    iterations=result["iterations"],
+                    pending_approval=result.get("pending_approval", False),
+                    approval_token=result.get("approval_token"),
+                    draft_payload=result.get("draft_payload"),
+                    artifact_payload=result.get("artifact_payload"),
+                ),
+            )
 
         return AgentRunResponse(
             success=True,
@@ -141,6 +206,80 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
                 }
             )
             yield _sse("step", steps[-1])
+
+        if payload.mcp_servers:
+            mcp_router_step = {
+                "step": "mcp_router",
+                "label": "Remote MCP Tool Router",
+                "status": "running",
+                "detail": "Checking enabled company tools for a matching action…",
+            }
+            steps.append(mcp_router_step)
+            yield _sse("step", mcp_router_step)
+            try:
+                mcp_result = select_and_execute_mcp_tool(
+                    payload.query,
+                    payload.mcp_servers,
+                    [msg.model_dump() for msg in payload.chat_history],
+                )
+                if mcp_result:
+                    mcp_router_done = {
+                        **mcp_router_step,
+                        "status": "passed",
+                        "detail": "Selected a matching tool from the enabled company connectors.",
+                    }
+                    steps[-1] = mcp_router_done
+                    yield _sse("step", mcp_router_done)
+                    answer, mcp_details = mcp_result
+                    mcp_step = {
+                        "step": "mcp_tool",
+                        "label": f"{mcp_details['server_name']} · {mcp_details['tool_name']}",
+                        "status": "passed",
+                        "detail": "Remote MCP tool executed successfully.",
+                    }
+                    steps.append(mcp_step)
+                    yield _sse("step", mcp_step)
+                    for word in answer.split(" "):
+                        yield _sse("token", {"text": word + " "})
+                    yield _sse("done", {
+                        "answer": answer,
+                        "agent_handled": "mcp_tool",
+                        "agent_path": ["supervisor", "mcp_tool"],
+                        "agent_steps": steps,
+                        "citations": [],
+                        "iterations": 1,
+                        "pending_approval": False,
+                        "approval_token": None,
+                        "draft_payload": None,
+                        "artifact_payload": None,
+                        "model": settings.gemini_model,
+                        "grounded": False,
+                    })
+                    return
+                mcp_router_done = {
+                    **mcp_router_step,
+                    "status": "passed",
+                    "detail": "No connected MCP tool matched this request; continuing with the regular agent workflow.",
+                }
+                steps[-1] = mcp_router_done
+                yield _sse("step", mcp_router_done)
+            except Exception:
+                logger.exception("MCP tool execution failed for company '%s'", payload.company_id)
+                mcp_router_error = {
+                    **mcp_router_step,
+                    "status": "error",
+                    "detail": "Unable to route or execute a connected MCP tool; continuing with the regular agent workflow.",
+                }
+                steps[-1] = mcp_router_error
+                yield _sse("step", mcp_router_error)
+                mcp_error_step = {
+                    "step": "mcp_tool",
+                    "label": "Remote MCP Tool",
+                    "status": "error",
+                    "detail": "The connected MCP tool could not be executed. Check the server connection and credentials.",
+                }
+                steps.append(mcp_error_step)
+                yield _sse("step", mcp_error_step)
 
         sup_state: AgentState = {
             "company_id": payload.company_id,
