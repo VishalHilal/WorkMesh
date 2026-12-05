@@ -11,11 +11,15 @@ interface DocumentUploadModalProps {
 }
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024 // 10MB
-const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt']
+const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.csv', '.xlsx']
 const ALLOWED_MIME_TYPES = [
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'text/plain',
+  'text/csv',
+  'application/csv',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]
 
 export function DocumentUploadModal({ isOpen, onClose, onSuccess }: DocumentUploadModalProps) {
@@ -35,7 +39,7 @@ export function DocumentUploadModal({ isOpen, onClose, onSuccess }: DocumentUplo
     const isMimeAllowed = ALLOWED_MIME_TYPES.includes(selectedFile.type)
 
     if (!isExtensionAllowed && !isMimeAllowed) {
-      return 'Invalid file type. Please upload a PDF, DOCX, or TXT document.'
+      return 'Invalid file type. Please upload a PDF, DOCX, TXT, CSV, or XLSX document.'
     }
 
     if (selectedFile.size > MAX_FILE_SIZE_BYTES) {
@@ -186,7 +190,7 @@ export function DocumentUploadModal({ isOpen, onClose, onSuccess }: DocumentUplo
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+              accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={handleInputChange}
               className="hidden"
               data-testid="document-file-input"
@@ -209,7 +213,9 @@ export function DocumentUploadModal({ isOpen, onClose, onSuccess }: DocumentUplo
                   <p className="text-sm font-semibold text-slate-800">
                     Click to select or drag and drop
                   </p>
-                  <p className="text-xs text-slate-500">PDF, Word DOCX, or Text (max 10MB)</p>
+                  <p className="text-xs text-slate-500">
+                    PDF, Word DOCX, TXT, CSV, or Excel XLSX (max 10MB)
+                  </p>
                 </div>
               </div>
             )}

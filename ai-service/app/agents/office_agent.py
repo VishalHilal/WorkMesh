@@ -5,6 +5,7 @@ import logging
 import re
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.agents.state import AgentState
@@ -14,7 +15,10 @@ from app.schemas.chat import ChatMessage
 from app.services.artifact_generator import generate_artifact
 from app.services.llm import call_gemini_api
 from app.services.memory import build_memory_system_suffix
+from app.services.parser import parse_document
 from app.services.retriever import retrieve_relevant_chunks
+from app.services.sandbox_executor import analyze_tabular_data
+from app.services.storage import download_object
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +28,10 @@ _EMAIL_INTENT_RE = re.compile(
 )
 _ARTIFACT_INTENT_RE = re.compile(
     r"\b(?:create|generate|make|export|build|prepare|download)\b.*\b(?:csv|xlsx|excel|spreadsheet|pdf)\b|\b(?:csv|xlsx|excel|spreadsheet)\b",
+    re.IGNORECASE,
+)
+_DATA_ANALYSIS_INTENT_RE = re.compile(
+    r"\b(?:calculate|sum|total|average|mean|median|count|group\s+by|top\s+\d+|highest|lowest|compare|breakdown|analyze|analyse)\b",
     re.IGNORECASE,
 )
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
@@ -260,8 +268,10 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
 
     is_email = bool(_EMAIL_INTENT_RE.search(query))
     is_artifact = not is_email and bool(_ARTIFACT_INTENT_RE.search(query))
+    is_analysis = not is_email and not is_artifact and bool(_DATA_ANALYSIS_INTENT_RE.search(query))
     draft_payload: dict[str, Any] | None = None
     artifact_payload: dict[str, Any] | None = None
+    analysis_ran = False
 
     try:
         if is_email:
@@ -286,6 +296,56 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 f"I have generated your **{artifact_payload['format'].upper()}** file "
                 f"(`{artifact_payload['file_name']}`). Use the download card below to save it."
             )
+        elif is_analysis:
+            company_id = state.get("company_id", "")
+            tabular_doc = None
+            if company_id:
+                try:
+                    with Session(get_engine()) as db_session:
+                        row = db_session.execute(
+                            text(
+                                'SELECT "fileName", "storageKey" FROM "Document" '
+                                'WHERE "companyId" = :cid AND "status" = \'READY\' '
+                                'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
+                                'ORDER BY "createdAt" DESC LIMIT 1'
+                            ),
+                            {"cid": company_id},
+                        ).first()
+                        if row:
+                            tabular_doc = (row[0], row[1])
+                except Exception as db_exc:  # noqa: BLE001
+                    logger.debug("Tabular document lookup skipped: %s", db_exc)
+
+            if tabular_doc:
+                file_name, storage_key = tabular_doc
+                file_bytes = download_object(storage_key)
+                preview_text = parse_document(file_name, file_bytes)
+                _, exec_res = analyze_tabular_data(
+                    file_name=file_name,
+                    file_bytes=file_bytes,
+                    question=query,
+                    preview_text=preview_text,
+                )
+                analysis_ran = True
+                if exec_res.success and exec_res.stdout:
+                    draft = (
+                        f"### Analysis of `{file_name}`\n\n"
+                        f"{exec_res.stdout}"
+                    )
+                else:
+                    draft = (
+                        f"I attempted to analyze `{file_name}` in the sandbox, but the script did not complete cleanly: "
+                        f"{exec_res.stderr or 'No output produced.'}"
+                    )
+            else:
+                effective_prompt = OFFICE_AGENT_SYSTEM_PROMPT + build_memory_system_suffix(
+                    state.get("user_memories")
+                )
+                draft = call_gemini_api(
+                    system_prompt=effective_prompt,
+                    user_prompt=f"Office Task Request: {query}",
+                    chat_history=chat_history,
+                )
         else:
             effective_prompt = OFFICE_AGENT_SYSTEM_PROMPT + build_memory_system_suffix(
                 state.get("user_memories")
@@ -320,6 +380,15 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
                 "label": "Office Agent (MCP Artifact Tool)",
                 "status": "passed",
                 "detail": f"Generated {artifact_payload['format'].upper()} artifact: {artifact_payload['file_name']}",
+            }
+        )
+    elif analysis_ran:
+        agent_steps.append(
+            {
+                "step": "sandbox_analyst",
+                "label": "Sandboxed Data Analyst",
+                "status": "passed",
+                "detail": "Executed isolated Python analysis on uploaded spreadsheet",
             }
         )
     else:
