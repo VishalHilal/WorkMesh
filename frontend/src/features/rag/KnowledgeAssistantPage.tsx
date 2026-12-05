@@ -1,5 +1,5 @@
 import { isValidElement, memo, useMemo, useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -31,6 +31,9 @@ import {
   Volume2,
   Square,
   Upload,
+  Plug,
+  ChevronRight,
+  ArrowLeft,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
 import { toUserFriendlyError } from '../../lib/errors'
@@ -204,13 +207,72 @@ export function KnowledgeAssistantPage() {
   const [editingTitle, setEditingTitle] = useState('')
   const [isLoadingThreads, setIsLoadingThreads] = useState(false)
 
-  // Document Scope Picker & Quick Upload State
+  // Document Scope Picker, Connectors Toggle & Quick Upload State
   const [selectedDocs, setSelectedDocs] = useState<Array<{ id: string; title: string; fileName: string }>>([])
   const [docPickerOpen, setDocPickerOpen] = useState(false)
+  const [pickerTab, setPickerTab] = useState<'main' | 'connectors'>('main')
   const [availableDocs, setAvailableDocs] = useState<Array<{ id: string; title: string; fileName: string }>>([])
   const [docSearch, setDocSearch] = useState('')
   const [isLoadingDocs, setIsLoadingDocs] = useState(false)
   const [uploadModalOpen, setUploadModalOpen] = useState(false)
+  const [mcpServers, setMcpServers] = useState<
+    Array<{ id: string; name: string; provider: string; isActive: boolean; discoveredTools?: Array<{ name: string }> }>
+  >([])
+  const [enabledMcpIds, setEnabledMcpIds] = useState<string[]>([])
+  const [memoryToggle, setMemoryToggle] = useState<boolean>(() => {
+    try {
+      return typeof window === 'undefined' || window.localStorage?.getItem('workmesh_memory_enabled') !== 'false'
+    } catch {
+      return true
+    }
+  })
+
+  const loadMcpConnectors = useCallback(async () => {
+    if (!accessToken) return
+    try {
+      const res = await fetch(apiUrl('/api/v1/connectors/mcp'), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      if (!res.ok) return
+      const body = await res.json()
+      const list = Array.isArray(body?.data) ? body.data : []
+      const activeList = list.filter((s: { isActive?: boolean }) => s.isActive !== false)
+      setMcpServers(activeList)
+      setEnabledMcpIds((prev) =>
+        prev.length > 0
+          ? prev.filter((id) => activeList.some((s: { id: string }) => s.id === id))
+          : activeList.map((s: { id: string }) => s.id)
+      )
+    } catch {
+      // Best-effort fetch
+    }
+  }, [accessToken])
+
+  useEffect(() => {
+    if (!accessToken) return
+    let cancelled = false
+    fetch(apiUrl('/api/v1/connectors/mcp'), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (cancelled || !body) return
+        const list = Array.isArray(body?.data) ? body.data : []
+        const activeList = list.filter((s: { isActive?: boolean }) => s.isActive !== false)
+        setMcpServers(activeList)
+        setEnabledMcpIds((prev) =>
+          prev.length > 0
+            ? prev.filter((id) => activeList.some((s: { id: string }) => s.id === id))
+            : activeList.map((s: { id: string }) => s.id)
+        )
+      })
+      .catch(() => {
+        // Best-effort fetch
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [accessToken])
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -445,6 +507,7 @@ export function KnowledgeAssistantPage() {
       document_ids: selectedDocs.length > 0 ? selectedDocs.map((d) => d.id) : undefined,
       mode: chatMode,
       memory_enabled: memoryEnabled,
+      ...(mcpServers.length > 0 ? { mcp_server_ids: enabledMcpIds } : {}),
     })
 
     try {
@@ -1232,110 +1295,254 @@ export function KnowledgeAssistantPage() {
             onSubmit={handleSubmit}
             className="relative shrink-0 sticky bottom-0 z-10 mt-2 sm:mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
           >
-            {/* Document Scope Picker Popover */}
+            {/* Document Scope & Connectors Picker Popover / Mobile Sheet */}
             {docPickerOpen && (
               <>
                 <div
                   className="fixed inset-0 z-20 bg-slate-900/30 sm:bg-transparent"
-                  onClick={() => setDocPickerOpen(false)}
+                  onClick={() => {
+                    setDocPickerOpen(false)
+                    setPickerTab('main')
+                  }}
                 />
                 <div
                   role="dialog"
                   aria-label="Scope query to documents"
-                  className="absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-2rem)] z-30 rounded-2xl bg-white border border-slate-300 shadow-2xl ring-1 ring-slate-900/5 overflow-hidden animate-wm-pop"
+                  className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:absolute sm:bottom-full sm:left-0 sm:mb-2 sm:w-80 z-30 rounded-2xl bg-white border border-slate-300 shadow-2xl ring-1 ring-slate-900/5 overflow-hidden animate-wm-pop"
                 >
-                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-800">Scope to documents</span>
-                    {selectedDocs.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDocs([])}
-                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
-                      >
-                        Clear ({selectedDocs.length})
-                      </button>
-                    )}
-                  </div>
-                  <div className="p-2 border-b border-slate-100">
-                    <input
-                      type="text"
-                      value={docSearch}
-                      onChange={(e) => setDocSearch(e.target.value)}
-                      placeholder="Filter company documents..."
-                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900"
-                    />
-                  </div>
-                  <div className="max-h-52 overflow-y-auto p-1.5 space-y-0.5">
-                    {isLoadingDocs ? (
-                      <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
-                        <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
-                        Loading documents...
+                  {pickerTab === 'connectors' ? (
+                    <>
+                      <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPickerTab('main')}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 hover:text-indigo-700 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Connectors</span>
+                        </button>
+                        <Link
+                          to="/connectors"
+                          onClick={() => setDocPickerOpen(false)}
+                          className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800"
+                        >
+                          Manage
+                        </Link>
                       </div>
-                    ) : availableDocs.filter((d) =>
-                        `${d.title} ${d.fileName}`.toLowerCase().includes(docSearch.toLowerCase().trim())
-                      ).length === 0 ? (
-                      <p className="py-5 text-center text-xs text-slate-400">
-                        No ready documents found.
-                      </p>
-                    ) : (
-                      availableDocs
-                        .filter((d) =>
-                          `${d.title} ${d.fileName}`
-                            .toLowerCase()
-                            .includes(docSearch.toLowerCase().trim())
-                        )
-                        .map((doc) => {
-                          const isSelected = selectedDocs.some((s) => s.id === doc.id)
-                          return (
-                            <button
-                              key={doc.id}
-                              type="button"
-                              role="checkbox"
-                              aria-checked={isSelected}
-                              onClick={() => {
-                                setSelectedDocs((prev) =>
-                                  isSelected
-                                    ? prev.filter((s) => s.id !== doc.id)
-                                    : [...prev, doc]
-                                )
-                              }}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-indigo-50 text-indigo-900 font-semibold'
-                                  : 'text-slate-700 hover:bg-slate-50'
-                              }`}
+                      <div className="max-h-64 overflow-y-auto p-2 space-y-1">
+                        {mcpServers.length === 0 ? (
+                          <div className="py-6 px-3 text-center space-y-2">
+                            <Plug className="w-5 h-5 text-slate-300 mx-auto" />
+                            <p className="text-xs text-slate-500">No active connectors configured.</p>
+                            <Link
+                              to="/connectors"
+                              onClick={() => setDocPickerOpen(false)}
+                              className="inline-block text-xs font-semibold text-indigo-600 hover:underline"
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors ${
-                                    isSelected
-                                      ? 'bg-indigo-600 border-indigo-600'
-                                      : 'bg-white border-slate-300'
+                              Connect in Connectors
+                            </Link>
+                          </div>
+                        ) : (
+                          mcpServers.map((srv) => {
+                            const isEnabled = enabledMcpIds.includes(srv.id)
+                            const toolCount = Array.isArray(srv.discoveredTools)
+                              ? srv.discoveredTools.length
+                              : 0
+                            return (
+                              <div
+                                key={srv.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-50"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                    {srv.name}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {toolCount} tools
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={isEnabled}
+                                  aria-label={`Toggle ${srv.name}`}
+                                  onClick={() =>
+                                    setEnabledMcpIds((prev) =>
+                                      isEnabled
+                                        ? prev.filter((id) => id !== srv.id)
+                                        : [...prev, srv.id]
+                                    )
+                                  }
+                                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                                    isEnabled ? 'bg-indigo-600' : 'bg-slate-200'
                                   }`}
                                 >
-                                  {isSelected && <Check className="w-3 h-3 text-white" />}
-                                </span>
-                                <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                                <span className="truncate">{doc.title || doc.fileName}</span>
+                                  <span
+                                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs transition-transform ${
+                                      isEnabled ? 'translate-x-4' : 'translate-x-0'
+                                    }`}
+                                  />
+                                </button>
                               </div>
-                            </button>
-                          )
-                        })
-                    )}
-                  </div>
-                  <div className="p-2 border-t border-slate-100 bg-slate-50/70">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDocPickerOpen(false)
-                        setUploadModalOpen(true)
-                      }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 transition-colors cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload new file</span>
-                    </button>
-                  </div>
+                            )
+                          })
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">Add to chat</span>
+                        {selectedDocs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDocs([])}
+                            className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                          >
+                            Clear ({selectedDocs.length})
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Quick Toggles (Connectors & Memory) */}
+                      <div className="p-1.5 border-b border-slate-100 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setPickerTab('connectors')}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2 font-semibold">
+                            <Plug className="w-3.5 h-3.5 text-indigo-500" />
+                            <span>Connectors</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                            {mcpServers.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold text-[10px]">
+                                {enabledMcpIds.length}/{mcpServers.length}
+                              </span>
+                            )}
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          </span>
+                        </button>
+
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-700">
+                          <span className="inline-flex items-center gap-2 font-semibold">
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                            <span>Memory</span>
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={memoryToggle}
+                            aria-label="Toggle memory"
+                            onClick={() => {
+                              const nextVal = !memoryToggle
+                              setMemoryToggle(nextVal)
+                              try {
+                                window.localStorage?.setItem(
+                                  'workmesh_memory_enabled',
+                                  String(nextVal)
+                                )
+                              } catch {
+                                // ignore storage errors
+                              }
+                            }}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                              memoryToggle ? 'bg-indigo-600' : 'bg-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs transition-transform ${
+                                memoryToggle ? 'translate-x-4' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="p-2 border-b border-slate-100">
+                        <input
+                          type="text"
+                          value={docSearch}
+                          onChange={(e) => setDocSearch(e.target.value)}
+                          placeholder="Filter company documents..."
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900"
+                        />
+                      </div>
+                      <div className="max-h-48 overflow-y-auto p-1.5 space-y-0.5">
+                        {isLoadingDocs ? (
+                          <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                            <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+                            Loading documents...
+                          </div>
+                        ) : availableDocs.filter((d) =>
+                            `${d.title} ${d.fileName}`.toLowerCase().includes(docSearch.toLowerCase().trim())
+                          ).length === 0 ? (
+                          <p className="py-5 text-center text-xs text-slate-400">
+                            No ready documents found.
+                          </p>
+                        ) : (
+                          availableDocs
+                            .filter((d) =>
+                              `${d.title} ${d.fileName}`
+                                .toLowerCase()
+                                .includes(docSearch.toLowerCase().trim())
+                            )
+                            .map((doc) => {
+                              const isSelected = selectedDocs.some((s) => s.id === doc.id)
+                              return (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={isSelected}
+                                  onClick={() => {
+                                    setSelectedDocs((prev) =>
+                                      isSelected
+                                        ? prev.filter((s) => s.id !== doc.id)
+                                        : [...prev, doc]
+                                    )
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-indigo-50 text-indigo-900 font-semibold'
+                                      : 'text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors ${
+                                        isSelected
+                                          ? 'bg-indigo-600 border-indigo-600'
+                                          : 'bg-white border-slate-300'
+                                      }`}
+                                    >
+                                      {isSelected && <Check className="w-3 h-3 text-white" />}
+                                    </span>
+                                    <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                    <span className="truncate">{doc.title || doc.fileName}</span>
+                                  </div>
+                                </button>
+                              )
+                            })
+                        )}
+                      </div>
+                      <div className="p-2 border-t border-slate-100 bg-slate-50/70">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDocPickerOpen(false)
+                            setPickerTab('main')
+                            setUploadModalOpen(true)
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 transition-colors cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload new file</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </>
             )}
@@ -1400,7 +1607,9 @@ export function KnowledgeAssistantPage() {
                   onClick={async () => {
                     const nextOpen = !docPickerOpen
                     setDocPickerOpen(nextOpen)
+                    if (nextOpen) setPickerTab('main')
                     if (nextOpen && accessToken) {
+                      void loadMcpConnectors()
                       setIsLoadingDocs(true)
                       try {
                         const res = await fetch(apiUrl('/api/v1/documents?status=READY'), {

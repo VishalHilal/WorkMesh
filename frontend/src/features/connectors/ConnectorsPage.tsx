@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, ChevronDown, ChevronRight, Loader2, Lock,
-  Plug, Plus, RefreshCw, Server, Trash2, Wrench, X,
+  ArrowLeft, ArrowRight, Ban, Check, ChevronRight, Hand, Loader2, Lock,
+  Plug, Plus, RefreshCw, Server, ShieldCheck, Trash2, Wrench, X,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
 import { AppShell } from '../../components/AppShell'
 import { apiUrl } from '../../lib/api'
 import { toUserFriendlyError } from '../../lib/errors'
 
+type ToolPermission = 'auto' | 'ask' | 'deny'
 interface McpTool { name: string; description?: string; input_schema?: Record<string, unknown> }
 interface McpServer {
   id: string
@@ -18,9 +19,46 @@ interface McpServer {
   transport: 'streamable_http' | 'sse'
   hasAuthToken: boolean
   discoveredTools: McpTool[]
+  toolPermissions?: Record<string, ToolPermission>
   isActive: boolean
   lastDiscoveredAt: string | null
   updatedAt: string
+}
+
+const READ_ONLY_PREFIXES = new Set([
+  'get', 'list', 'read', 'fetch', 'search', 'find', 'query', 'lookup',
+  'view', 'show', 'describe', 'inspect', 'check', 'count', 'status', 'who', 'whoami',
+])
+const WRITE_VERBS = new Set([
+  'create', 'update', 'delete', 'remove', 'post', 'send', 'add', 'edit',
+  'modify', 'patch', 'put', 'write', 'set', 'assign', 'unassign', 'close',
+  'reopen', 'merge', 'comment', 'reply', 'archive', 'unarchive', 'publish',
+  'invite', 'revoke', 'approve', 'reject', 'transition', 'move', 'link',
+  'unlink', 'upload', 'push', 'append', 'insert', 'submit', 'fork',
+  'trigger', 'run', 'execute', 'cancel', 'dismiss',
+])
+
+function getDefaultToolPermission(toolName: string): ToolPermission {
+  const normalized = toolName.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+  const tokens = normalized.split(/[-_./\s]+/).filter(Boolean)
+  if (!tokens.length || READ_ONLY_PREFIXES.has(tokens[0])) return 'auto'
+  return tokens.some((t) => WRITE_VERBS.has(t)) ? 'ask' : 'auto'
+}
+
+function formatToolTitle(toolName: string): string {
+  return toolName
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
+function maskEndpointUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return rawUrl.split('?')[0] ?? rawUrl
+  }
 }
 type Provider = 'github' | 'notion' | 'slack' | 'atlassian' | 'custom'
 const PROVIDERS: Array<{ id: Provider; label: string; url: string; description: string }> = [
@@ -83,7 +121,8 @@ export function ConnectorsPage() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [savingServer, setSavingServer] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [expandedTools, setExpandedTools] = useState<string[]>([])
+  const [selectedServerId, setSelectedServerId] = useState<string | null>(null)
+  const [savingPermissionTool, setSavingPermissionTool] = useState<string | null>(null)
 
   const canManage = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'MANAGER'
   const isDemoWorkspace = Boolean(user?.email?.toLowerCase().endsWith('@workmesh.test'))
@@ -227,7 +266,6 @@ export function ConnectorsPage() {
       const body = await res.json()
       if (!res.ok) throw new Error(body?.error?.message ?? 'Tool discovery failed.')
       await loadServers()
-      setExpandedTools((prev) => prev.includes(server.id) ? prev : [...prev, server.id])
       showToast(`Discovered ${body.data?.tools?.length ?? 0} MCP tools.`, 'success')
     } catch (err) {
       const msg = toUserFriendlyError(err, 'Unable to discover MCP tools.')
@@ -259,12 +297,49 @@ export function ConnectorsPage() {
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(body?.error?.message ?? 'Unable to delete MCP server.')
       setServers((prev) => prev.filter((item) => item.id !== server.id))
+      if (selectedServerId === server.id) setSelectedServerId(null)
       showToast('MCP server deleted.', 'info')
     } catch (err) {
       const msg = toUserFriendlyError(err, 'Unable to delete MCP server.')
       setError(msg); showToast(msg, 'error')
     } finally { setBusyId(null) }
   }
+
+  const updateToolPermission = async (
+    server: McpServer,
+    toolName: string,
+    permission: ToolPermission
+  ) => {
+    if (!accessToken || !canEditConnectors) return
+    const nextPermissions: Record<string, ToolPermission> = {
+      ...(server.toolPermissions ?? {}),
+      [toolName]: permission,
+    }
+    setSavingPermissionTool(toolName)
+    setServers((prev) =>
+      prev.map((item) =>
+        item.id === server.id ? { ...item, toolPermissions: nextPermissions } : item
+      )
+    )
+    try {
+      const res = await fetch(apiUrl(`/api/v1/connectors/mcp/${server.id}`), {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toolPermissions: nextPermissions }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body?.error?.message ?? 'Unable to save tool permission.')
+      showToast(`Saved permission for ${formatToolTitle(toolName)}.`, 'success')
+    } catch (err) {
+      await loadServers()
+      const msg = toUserFriendlyError(err, 'Unable to update tool permission.')
+      setError(msg); showToast(msg, 'error')
+    } finally {
+      setSavingPermissionTool(null)
+    }
+  }
+
+  const selectedServer = servers.find((s) => s.id === selectedServerId) ?? null
 
   return (
     <AppShell currentTab="connectors">
@@ -414,29 +489,212 @@ export function ConnectorsPage() {
               </div>
             </div>
             {!isDemoWorkspace && !canManage && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">Read-only access: only Admins and Managers can add, edit, discover, enable or remove company MCP servers.</p>}
-            {serversLoading ? <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="w-4 h-4 animate-spin text-indigo-600" />Loading MCP servers...</div> :
+
+            {selectedServer ? (
+              <section
+                data-testid="connector-detail-view"
+                className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden"
+              >
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedServerId(null)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Back to Connectors</span>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void discoverTools(selectedServer)}
+                      disabled={!canEditConnectors || busyId === selectedServer.id}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${busyId === selectedServer.id ? 'animate-spin' : ''}`} />
+                      <span>Discover Tools</span>
+                    </button>
+                    {canEditConnectors && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(selectedServer)}
+                          className="px-3 py-1.5 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleServer(selectedServer)}
+                          disabled={busyId === selectedServer.id}
+                          className="px-3 py-1.5 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          {selectedServer.isActive ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${selectedServer.name}`}
+                          onClick={() => void deleteServer(selectedServer)}
+                          disabled={busyId === selectedServer.id}
+                          className="p-1.5 text-rose-600 border border-rose-100 rounded-lg hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ConnectorIcon provider={selectedServer.provider} serverUrl={selectedServer.serverUrl} name={selectedServer.name} />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-slate-900">{selectedServer.name}</h2>
+                        <span className="text-[10px] uppercase tracking-wide font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-600">
+                          {PROVIDERS.find((p) => p.id === selectedServer.provider)?.label ?? selectedServer.provider}
+                        </span>
+                        <span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${selectedServer.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {selectedServer.isActive ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 truncate">
+                        {maskEndpointUrl(selectedServer.serverUrl)} · {selectedServer.transport === 'sse' ? 'SSE' : 'Streamable HTTP'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                        <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                        <span>Permissions</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Choose when WorkMesh AI is allowed to use these tools in Assistant.
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                      {selectedServer.discoveredTools.length} tools
+                    </span>
+                  </div>
+
+                  {selectedServer.discoveredTools.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center">
+                      <Wrench className="w-6 h-6 text-slate-300 mx-auto" />
+                      <p className="text-xs font-semibold text-slate-700 mt-2">No tools synced yet</p>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Click Discover Tools above to configure per-tool permissions.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                      {selectedServer.discoveredTools.map((tool) => {
+                        const effectivePerm =
+                          selectedServer.toolPermissions?.[tool.name] ??
+                          getDefaultToolPermission(tool.name)
+                        const isSavingTool = savingPermissionTool === tool.name
+                        return (
+                          <div
+                            key={tool.name}
+                            className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white hover:bg-slate-50/60"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-slate-900">
+                                {formatToolTitle(tool.name)}
+                              </p>
+                              {tool.description && (
+                                <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                                  {tool.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div
+                              role="group"
+                              aria-label={`Permission for ${tool.name}`}
+                              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 shrink-0 self-start sm:self-center"
+                            >
+                              {(
+                                [
+                                  { value: 'auto' as const, label: 'Auto', Icon: Check, activeClass: 'bg-emerald-600 text-white shadow-2xs' },
+                                  { value: 'ask' as const, label: 'Ask', Icon: Hand, activeClass: 'bg-amber-500 text-white shadow-2xs' },
+                                  { value: 'deny' as const, label: 'Deny', Icon: Ban, activeClass: 'bg-rose-600 text-white shadow-2xs' },
+                                ]
+                              ).map(({ value, label, Icon, activeClass }) => {
+                                const active = effectivePerm === value
+                                return (
+                                  <button
+                                    key={value}
+                                    type="button"
+                                    disabled={!canEditConnectors || isSavingTool}
+                                    aria-pressed={active}
+                                    title={
+                                      value === 'auto'
+                                        ? 'Auto-approve'
+                                        : value === 'ask'
+                                        ? 'Ask before running'
+                                        : 'Deny access'
+                                    }
+                                    onClick={() => void updateToolPermission(selectedServer, tool.name, value)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                      active ? activeClass : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    <Icon className="w-3 h-3" />
+                                    <span>{label}</span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            ) : serversLoading ? <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="w-4 h-4 animate-spin text-indigo-600" />Loading MCP servers...</div> :
               servers.length === 0 ? <div className="bg-white border border-dashed border-slate-300 rounded-2xl py-12 text-center"><Server className="w-8 h-8 text-slate-300 mx-auto" /><p className="text-sm font-semibold text-slate-700 mt-3">No MCP servers connected</p><p className="text-xs text-slate-500 mt-1">Click a provider above to authorize and discover its live tools for Assistant.</p></div> :
-              <div className="space-y-3">
+              <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden divide-y divide-slate-100">
+                <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-100">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Connected Connectors
+                  </span>
+                </div>
                 {servers.map((server) => {
-                  const expanded = expandedTools.includes(server.id)
                   const providerLabel = PROVIDERS.find((p) => p.id === server.provider)?.label ?? server.provider
-                  return <section key={server.id} className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
-                    <div className="p-4 sm:p-5">
-                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                  return (
+                    <button
+                      key={server.id}
+                      type="button"
+                      onClick={() => setSelectedServerId(server.id)}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <ConnectorIcon provider={server.provider} serverUrl={server.serverUrl} name={server.name} />
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2"><ConnectorIcon provider={server.provider} serverUrl={server.serverUrl} name={server.name} /><h3 className="text-sm font-semibold text-slate-900">{server.name}</h3><span className="text-[10px] uppercase tracking-wide font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-600">{providerLabel}</span><span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${server.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{server.isActive ? 'Enabled' : 'Disabled'}</span></div>
-                          <p className="text-xs text-slate-500 mt-1.5 break-all">{server.serverUrl}</p>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[11px] text-slate-500"><span>{server.transport === 'sse' ? 'SSE' : 'Streamable HTTP'}</span><span>{server.hasAuthToken ? 'Token / OAuth configured' : 'No token'}</span><span>{server.discoveredTools.length} discovered tools</span>{server.lastDiscoveredAt && <span>Discovered {new Date(server.lastDiscoveredAt).toLocaleString()}</span>}</div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" onClick={() => void discoverTools(server)} disabled={!canEditConnectors || busyId === server.id} className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${busyId === server.id ? 'animate-spin' : ''}`} />Discover Tools</button>
-                          {canEditConnectors && <><button type="button" onClick={() => openEdit(server)} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">Edit</button><button type="button" onClick={() => void toggleServer(server)} disabled={busyId === server.id} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{server.isActive ? 'Disable' : 'Enable'}</button><button type="button" aria-label={`Delete ${server.name}`} onClick={() => void deleteServer(server)} disabled={busyId === server.id} className="p-2 text-rose-600 border border-rose-100 rounded-lg hover:bg-rose-50 disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" /></button></>}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 truncate">
+                              {server.name}
+                            </span>
+                            <span className="text-[10px] uppercase tracking-wide font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-600">
+                              {providerLabel}
+                            </span>
+                            <span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${server.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                              {server.isActive ? 'Enabled' : 'Disabled'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Tap to manage tool permissions and connection settings
+                          </p>
                         </div>
                       </div>
-                      <button type="button" onClick={() => setExpandedTools((prev) => expanded ? prev.filter((id) => id !== server.id) : [...prev, server.id])} className="inline-flex items-center gap-1.5 mt-4 text-xs font-semibold text-slate-600 hover:text-indigo-700">{expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}Discovered tools ({server.discoveredTools.length})</button>
-                      {expanded && <div className="mt-3 border-t border-slate-100 pt-3 space-y-2">{server.discoveredTools.length ? server.discoveredTools.map((tool) => <div key={tool.name} className="flex items-start gap-2.5 rounded-lg bg-slate-50 px-3 py-2.5"><Wrench className="w-3.5 h-3.5 text-indigo-500 mt-0.5 shrink-0" /><div className="min-w-0"><p className="text-xs font-semibold text-slate-800">{tool.name}</p><p className="text-[11px] text-slate-500 mt-0.5">{tool.description || 'No description provided by the server.'}</p></div></div>) : <p className="text-xs text-slate-500 py-2">No tools discovered yet. Use Discover Tools to fetch the live tool catalog.</p>}</div>}
-                    </div>
-                  </section>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  )
                 })}
               </div>}
             {formOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setFormOpen(false) }}>
