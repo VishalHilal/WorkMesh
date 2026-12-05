@@ -5,7 +5,7 @@ import logging
 import re
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.agents.state import AgentState
@@ -377,17 +377,31 @@ def office_agent_node(state: AgentState) -> dict[str, Any]:
             company_id = state.get("company_id", "")
             tabular_doc = None
             if company_id:
+                doc_ids = [d for d in (state.get("document_ids") or []) if isinstance(d, str) and d.strip()]
                 try:
                     with Session(get_engine()) as db_session:
-                        row = db_session.execute(
-                            text(
+                        row = None
+                        if doc_ids:
+                            scoped_stmt = text(
                                 'SELECT "fileName", "storageKey" FROM "Document" '
-                                'WHERE "companyId" = :cid AND "status" = \'READY\' '
+                                'WHERE "companyId" = :cid AND "id" IN :doc_ids '
                                 'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
                                 'ORDER BY "createdAt" DESC LIMIT 1'
-                            ),
-                            {"cid": company_id},
-                        ).first()
+                            ).bindparams(bindparam("doc_ids", expanding=True))
+                            row = db_session.execute(
+                                scoped_stmt,
+                                {"cid": company_id, "doc_ids": doc_ids},
+                            ).first()
+                        if not row:
+                            row = db_session.execute(
+                                text(
+                                    'SELECT "fileName", "storageKey" FROM "Document" '
+                                    'WHERE "companyId" = :cid AND "status" = \'READY\' '
+                                    'AND ("fileName" ILIKE \'%.csv\' OR "fileName" ILIKE \'%.xlsx\') '
+                                    'ORDER BY "createdAt" DESC LIMIT 1'
+                                ),
+                                {"cid": company_id},
+                            ).first()
                         if row:
                             tabular_doc = (row[0], row[1])
                 except Exception as db_exc:  # noqa: BLE001

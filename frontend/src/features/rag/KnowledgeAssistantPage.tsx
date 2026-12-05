@@ -30,11 +30,14 @@ import {
   MicOff,
   Volume2,
   Square,
+  Paperclip,
+  Upload,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
 import { toUserFriendlyError } from '../../lib/errors'
 import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
+import { DocumentUploadModal } from '../documents/DocumentUploadModal'
 import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
@@ -93,6 +96,14 @@ export function KnowledgeAssistantPage() {
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [isLoadingThreads, setIsLoadingThreads] = useState(false)
+
+  // Document Scope Picker & Quick Upload State
+  const [selectedDocs, setSelectedDocs] = useState<Array<{ id: string; title: string; fileName: string }>>([])
+  const [docPickerOpen, setDocPickerOpen] = useState(false)
+  const [availableDocs, setAvailableDocs] = useState<Array<{ id: string; title: string; fileName: string }>>([])
+  const [docSearch, setDocSearch] = useState('')
+  const [isLoadingDocs, setIsLoadingDocs] = useState(false)
+  const [uploadModalOpen, setUploadModalOpen] = useState(false)
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -314,6 +325,7 @@ export function KnowledgeAssistantPage() {
       top_k: 5,
       threshold: 0.4,
       chat_history: chatHistory,
+      document_ids: selectedDocs.length > 0 ? selectedDocs.map((d) => d.id) : undefined,
       mode: chatMode,
       memory_enabled: memoryEnabled,
     })
@@ -1120,8 +1132,133 @@ export function KnowledgeAssistantPage() {
           {/* Bottom Chat Query Input Bar with Unified Controls */}
           <form
             onSubmit={handleSubmit}
-            className="shrink-0 sticky bottom-0 z-10 mt-2 sm:mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
+            className="relative shrink-0 sticky bottom-0 z-10 mt-2 sm:mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
           >
+            {/* Document Scope Picker Popover */}
+            {docPickerOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setDocPickerOpen(false)}
+                />
+                <div
+                  role="dialog"
+                  aria-label="Scope query to documents"
+                  className="absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-2rem)] z-30 rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden animate-wm-pop"
+                >
+                  <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">Scope to documents</span>
+                    {selectedDocs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDocs([])}
+                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                      >
+                        Clear ({selectedDocs.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="p-2 border-b border-slate-100">
+                    <input
+                      type="text"
+                      value={docSearch}
+                      onChange={(e) => setDocSearch(e.target.value)}
+                      placeholder="Filter company documents..."
+                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900"
+                    />
+                  </div>
+                  <div className="max-h-52 overflow-y-auto p-1.5 space-y-0.5">
+                    {isLoadingDocs ? (
+                      <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+                        Loading documents...
+                      </div>
+                    ) : availableDocs.filter((d) =>
+                        `${d.title} ${d.fileName}`.toLowerCase().includes(docSearch.toLowerCase().trim())
+                      ).length === 0 ? (
+                      <p className="py-5 text-center text-xs text-slate-400">
+                        No ready documents found.
+                      </p>
+                    ) : (
+                      availableDocs
+                        .filter((d) =>
+                          `${d.title} ${d.fileName}`
+                            .toLowerCase()
+                            .includes(docSearch.toLowerCase().trim())
+                        )
+                        .map((doc) => {
+                          const isSelected = selectedDocs.some((s) => s.id === doc.id)
+                          return (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              role="checkbox"
+                              aria-checked={isSelected}
+                              onClick={() => {
+                                setSelectedDocs((prev) =>
+                                  isSelected
+                                    ? prev.filter((s) => s.id !== doc.id)
+                                    : [...prev, doc]
+                                )
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-indigo-50 text-indigo-900 font-semibold'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                <span className="truncate">{doc.title || doc.fileName}</span>
+                              </div>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                            </button>
+                          )
+                        })
+                    )}
+                  </div>
+                  <div className="p-2 border-t border-slate-100 bg-slate-50/70">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocPickerOpen(false)
+                        setUploadModalOpen(true)
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload new file</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Selected Document Scope Chips */}
+            {selectedDocs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pb-2 mb-1.5 border-b border-slate-100">
+                {selectedDocs.map((doc) => (
+                  <span
+                    key={doc.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-indigo-800 max-w-[200px]"
+                  >
+                    <FileText className="w-3 h-3 text-indigo-600 shrink-0" />
+                    <span className="truncate">{doc.title || doc.fileName}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedDocs((prev) => prev.filter((d) => d.id !== doc.id))
+                      }
+                      aria-label={`Remove ${doc.title || doc.fileName} from scope`}
+                      className="text-indigo-500 hover:text-indigo-900 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             {/* Mode Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pb-2 mb-1.5 border-b border-slate-100">
               <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
@@ -1180,6 +1317,43 @@ export function KnowledgeAssistantPage() {
               >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Voice Mode</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextOpen = !docPickerOpen
+                  setDocPickerOpen(nextOpen)
+                  if (nextOpen && accessToken) {
+                    setIsLoadingDocs(true)
+                    try {
+                      const res = await fetch(apiUrl('/api/v1/documents?status=READY'), {
+                        headers: { Authorization: `Bearer ${accessToken}` },
+                      })
+                      if (res.ok) {
+                        const body = await res.json()
+                        setAvailableDocs(body.data || [])
+                      }
+                    } catch {
+                      // Best-effort fetch
+                    } finally {
+                      setIsLoadingDocs(false)
+                    }
+                  }
+                }}
+                aria-expanded={docPickerOpen}
+                aria-label="Scope to documents"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  selectedDocs.length > 0 || docPickerOpen
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                }`}
+                title="Scope query to specific uploaded documents"
+              >
+                <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {selectedDocs.length > 0 ? `Docs (${selectedDocs.length})` : 'Documents'}
+                </span>
               </button>
 
               {isListening && (
@@ -1252,6 +1426,18 @@ export function KnowledgeAssistantPage() {
 
       {/* Slide-over Source Drawer */}
       <SourceDrawer citation={selectedCitation} onClose={() => setSelectedCitation(null)} />
+
+      {/* Quick Upload Modal inside /assistant */}
+      <DocumentUploadModal
+        isOpen={uploadModalOpen}
+        onClose={() => setUploadModalOpen(false)}
+        onSuccess={(newDoc) => {
+          const item = { id: newDoc.id, title: newDoc.title, fileName: newDoc.fileName }
+          setAvailableDocs((prev) => [item, ...prev])
+          setSelectedDocs((prev) => (prev.some((d) => d.id === item.id) ? prev : [...prev, item]))
+          showToast(`"${newDoc.title}" uploaded and scoped to this chat.`, 'success')
+        }}
+      />
     </AppShell>
   )
 }
