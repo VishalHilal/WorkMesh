@@ -917,7 +917,7 @@ export function KnowledgeAssistantPage() {
             aria-label="Conversation messages"
             aria-live="polite"
             aria-busy={isLoading}
-            className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-2xs overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-5"
+            className="flex-1 min-h-0 bg-slate-50 border border-slate-200 rounded-xl shadow-2xs overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-5"
           >
             {/* Empty Welcome State (ChatGPT-style clean centered layout) */}
             {messages.length === 0 && (
@@ -969,7 +969,7 @@ export function KnowledgeAssistantPage() {
                   </div>
                 ) : (
                   // Assistant Answer Card
-                  <div className="max-w-3xl w-full bg-slate-50/80 border border-slate-200 rounded-2xl rounded-tl-xs p-5 space-y-4 shadow-2xs">
+                  <div className="max-w-3xl w-full bg-white border border-slate-200 rounded-2xl rounded-tl-xs p-5 space-y-4 shadow-2xs">
                     {/* Top Meta Bar */}
                     <div className="flex flex-wrap items-center justify-between text-xs pb-3 border-b border-slate-200/80 gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1221,15 +1221,15 @@ export function KnowledgeAssistantPage() {
             {docPickerOpen && (
               <>
                 <div
-                  className="fixed inset-0 z-20"
+                  className="fixed inset-0 z-20 bg-slate-900/30 sm:bg-transparent"
                   onClick={() => setDocPickerOpen(false)}
                 />
                 <div
                   role="dialog"
                   aria-label="Scope query to documents"
-                  className="absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-2rem)] z-30 rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden animate-wm-pop"
+                  className="absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-2rem)] z-30 rounded-2xl bg-white border border-slate-300 shadow-2xl ring-1 ring-slate-900/5 overflow-hidden animate-wm-pop"
                 >
-                  <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800">Scope to documents</span>
                     {selectedDocs.length > 0 && (
                       <button
@@ -1290,11 +1290,19 @@ export function KnowledgeAssistantPage() {
                                   : 'text-slate-700 hover:bg-slate-50'
                               }`}
                             >
-                              <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors ${
+                                    isSelected
+                                      ? 'bg-indigo-600 border-indigo-600'
+                                      : 'bg-white border-slate-300'
+                                  }`}
+                                >
+                                  {isSelected && <Check className="w-3 h-3 text-white" />}
+                                </span>
                                 <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                                 <span className="truncate">{doc.title || doc.fileName}</span>
                               </div>
-                              {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
                             </button>
                           )
                         })
@@ -1370,7 +1378,7 @@ export function KnowledgeAssistantPage() {
             />
 
             {/* 3. Bottom Toolbar (Left: Attach, Right: Mic + Send) */}
-            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100/80">
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
