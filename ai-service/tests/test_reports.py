@@ -168,3 +168,31 @@ def test_generate_report_passes_company_id_to_retriever() -> None:
 
     assert res.status_code == 200
     assert rag_mock.call_args.kwargs["company_id"] == "tenant_xyz_999"
+
+
+def test_extract_chart_series_and_pdf_chart_embedding() -> None:
+    """extract_chart_series extracts metrics and _render_pdf_bytes appends a chart page."""
+    from app.services.report_generator import _render_pdf_bytes, extract_chart_series
+
+    markdown = (
+        "## Department Spend\n"
+        "- Engineering: $12,000\n"
+        "- HR: $4,500\n"
+        "- Marketing: $7,800\n"
+    )
+    series = extract_chart_series(markdown)
+    assert series is not None
+    labels, values = series
+    assert labels == ["Engineering", "HR", "Marketing"]
+    assert values == [12000.0, 4500.0, 7800.0]
+
+    pdf_bytes = _render_pdf_bytes(
+        title="Spend Report",
+        template="executive_summary",
+        body_markdown=markdown,
+        citations=[],
+        chart_data=("Department Spend", labels, values),
+    )
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    assert len(reader.pages) >= 2
+    assert "Visual Summary" in (reader.pages[-1].extract_text() or "")

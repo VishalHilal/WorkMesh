@@ -375,7 +375,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       artifact_payload?: {
         file_name: string
         mime_type: string
-        format: 'csv' | 'xlsx' | 'pdf'
+        format: 'csv' | 'xlsx' | 'pdf' | 'png'
         file_size: number
         content_base64: string
       } | undefined
