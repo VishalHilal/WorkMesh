@@ -26,6 +26,10 @@ import {
   BookOpen,
   FileEdit,
   Workflow,
+  Mic,
+  MicOff,
+  Volume2,
+  Square,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
 import { toUserFriendlyError } from '../../lib/errors'
@@ -35,6 +39,7 @@ import { SourceDrawer } from './SourceDrawer'
 import { EmailDraftPanel } from './EmailDraftPanel'
 import { AgentStepsTimeline } from './AgentStepsTimeline'
 import { ArtifactDownloadCard } from './ArtifactDownloadCard'
+import { useVoiceInteraction } from './useVoiceInteraction'
 import type { ChatMessage, Citation, ConversationThreadItem, ThreadDetail, RagChatResponse } from './types'
 
 const STARTER_PROMPTS = [
@@ -74,6 +79,34 @@ export function KnowledgeAssistantPage() {
   const inputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const flushRef = useRef<(() => void) | null>(null)
+  const sendQueryRef = useRef<(q: string) => Promise<void>>(async () => {})
+  const voiceModeRef = useRef(false)
+  const prevLoadingRef = useRef(false)
+  const lastAutoSpokenIdRef = useRef<string | null>(null)
+
+  const {
+    voiceMode,
+    setVoiceMode,
+    isListening,
+    speakingMessageId,
+    startListening,
+    stopListening,
+    speak,
+    stopSpeaking,
+  } = useVoiceInteraction({
+    onInterimTranscript: (text) => setInputValue(text),
+    onFinalTranscript: (text) => {
+      setInputValue(text)
+      if (voiceModeRef.current) {
+        void sendQueryRef.current(text)
+      }
+    },
+    onError: (msg) => showToast(msg, 'error'),
+  })
+
+  useEffect(() => {
+    voiceModeRef.current = voiceMode
+  }, [voiceMode])
 
   // Abort any in-flight stream when leaving the page
   useEffect(() => () => abortRef.current?.abort(), [])
@@ -475,6 +508,27 @@ export function KnowledgeAssistantPage() {
       inputRef.current?.focus()
     }
   }
+
+  useEffect(() => {
+    sendQueryRef.current = handleSendQuery
+  })
+
+  // Auto-read completed assistant reply when Voice Mode is active
+  useEffect(() => {
+    const justFinished = prevLoadingRef.current && !isLoading
+    prevLoadingRef.current = isLoading
+    if (!justFinished || !voiceMode) return
+    const lastMsg = messages[messages.length - 1]
+    if (
+      lastMsg &&
+      lastMsg.role === 'assistant' &&
+      lastMsg.content.trim() &&
+      lastAutoSpokenIdRef.current !== lastMsg.id
+    ) {
+      lastAutoSpokenIdRef.current = lastMsg.id
+      speak(lastMsg.id, lastMsg.content)
+    }
+  }, [isLoading, messages, voiceMode, speak])
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -916,6 +970,39 @@ export function KnowledgeAssistantPage() {
                             </>
                           )}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            speakingMessageId === message.id
+                              ? stopSpeaking()
+                              : speak(message.id, message.content)
+                          }
+                          aria-label={
+                            speakingMessageId === message.id
+                              ? 'Stop reading aloud'
+                              : 'Read answer aloud'
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded transition-colors cursor-pointer ${
+                            speakingMessageId === message.id
+                              ? 'bg-indigo-100 text-indigo-700 font-medium'
+                              : 'hover:bg-slate-200/60 hover:text-slate-700'
+                          }`}
+                          title={
+                            speakingMessageId === message.id ? 'Stop reading' : 'Read answer aloud'
+                          }
+                        >
+                          {speakingMessageId === message.id ? (
+                            <>
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>Listen</span>
+                            </>
+                          )}
+                        </button>
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -1035,6 +1122,42 @@ export function KnowledgeAssistantPage() {
                   <span>Standard RAG</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !voiceMode
+                  setVoiceMode(next)
+                  if (!next) {
+                    stopListening()
+                    stopSpeaking()
+                  }
+                  showToast(
+                    next
+                      ? 'Voice mode enabled. Tap the mic to speak and hear replies aloud.'
+                      : 'Voice mode turned off.',
+                    'info'
+                  )
+                }}
+                aria-pressed={voiceMode}
+                aria-label="Toggle Voice Mode"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  voiceMode
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                }`}
+                title="Hands-free Voice Mode (auto-submit speech & read replies aloud)"
+              >
+                <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Voice Mode</span>
+              </button>
+
+              {isListening && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  Listening...
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -1043,10 +1166,28 @@ export function KnowledgeAssistantPage() {
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                placeholder="Ask a question about your company's documents..."
+                placeholder={
+                  isListening
+                    ? 'Listening to your voice...'
+                    : "Ask a question about your company's documents..."
+                }
                 disabled={isLoading}
                 className="flex-1 min-w-0 px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-transparent border-0 focus:outline-none text-slate-900 placeholder:text-slate-400 disabled:opacity-50"
               />
+              <button
+                type="button"
+                onClick={() => (isListening ? stopListening() : startListening())}
+                disabled={isLoading}
+                aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                title={isListening ? 'Stop listening' : 'Speak your question'}
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
+                  isListening
+                    ? 'bg-rose-600 hover:bg-rose-700 border-rose-600 text-white animate-pulse'
+                    : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 text-slate-600 hover:text-indigo-700'
+                }`}
+              >
+                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
               {isLoading ? (
                 <button
                   type="button"
