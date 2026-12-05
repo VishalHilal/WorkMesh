@@ -40,6 +40,39 @@ interface PendingDraftItem {
   createdAt: string
 }
 
+interface RecentThreadItem {
+  id: string
+  title: string
+  updatedAt: string
+}
+
+interface RecentAuditItem {
+  id: string
+  action: string
+  createdAt: string
+}
+
+interface ActivityEntry {
+  id: string
+  label: string
+  subtitle: string
+  time: string
+  to: string
+  icon: typeof Sparkles
+  tone: string
+}
+
+const AUDIT_LABELS: Record<string, string> = {
+  AUTH_LOGIN_SUCCESS: 'Signed in to workspace',
+  AUTH_REGISTER: 'Registered new workspace account',
+  DOCUMENT_UPLOAD: 'Uploaded knowledge document',
+  DOCUMENT_DELETE: 'Removed knowledge document',
+  RAG_QUERY: 'Asked AI Knowledge Assistant',
+  REPORT_GENERATE: 'Generated executive report',
+  EMAIL_DRAFT_APPROVE: 'Approved AI email draft',
+  USER_ROLE_CHANGE: 'Updated team member role',
+}
+
 function getTimeGreeting(): string {
   const hour = new Date().getHours()
   if (hour < 12) return 'Good morning'
@@ -59,12 +92,14 @@ function DashboardShell() {
   const [heroPrompt, setHeroPrompt] = useState('')
   const [recentDocs, setRecentDocs] = useState<RecentDocItem[]>([])
   const [pendingDrafts, setPendingDrafts] = useState<PendingDraftItem[]>([])
+  const [recentThreads, setRecentThreads] = useState<RecentThreadItem[]>([])
+  const [recentAudits, setRecentAudits] = useState<RecentAuditItem[]>([])
 
   useEffect(() => {
     if (!accessToken) return
     let cancelled = false
 
-    Promise.all([
+    const requests: Array<Promise<unknown>> = [
       Promise.resolve(
         fetch(apiUrl('/api/v1/documents?limit=4'), {
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -79,20 +114,52 @@ function DashboardShell() {
       )
         .then((r) => (r && r.ok ? r.json() : null))
         .catch(() => null),
-    ]).then(([docsRes, draftsRes]) => {
+      Promise.resolve(
+        fetch(apiUrl('/api/v1/rag/threads'), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+      )
+        .then((r) => (r && r.ok ? r.json() : null))
+        .catch(() => null),
+    ]
+
+    if (isAdmin) {
+      requests.push(
+        Promise.resolve(
+          fetch(apiUrl('/api/v1/audit-logs?page=1&limit=5'), {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          })
+        )
+          .then((r) => (r && r.ok ? r.json() : null))
+          .catch(() => null)
+      )
+    }
+
+    Promise.all(requests).then(([docsRes, draftsRes, threadsRes, auditsRes]) => {
       if (cancelled) return
-      if (docsRes?.data && Array.isArray(docsRes.data)) {
-        setRecentDocs(docsRes.data.slice(0, 4))
+      const docsBody = docsRes as { data?: RecentDocItem[] } | null
+      const draftsBody = draftsRes as { data?: PendingDraftItem[] } | null
+      const threadsBody = threadsRes as { data?: RecentThreadItem[] } | null
+      const auditsBody = auditsRes as { data?: RecentAuditItem[] } | null
+
+      if (docsBody?.data && Array.isArray(docsBody.data)) {
+        setRecentDocs(docsBody.data.slice(0, 4))
       }
-      if (draftsRes?.data && Array.isArray(draftsRes.data)) {
-        setPendingDrafts(draftsRes.data.slice(0, 4))
+      if (draftsBody?.data && Array.isArray(draftsBody.data)) {
+        setPendingDrafts(draftsBody.data.slice(0, 4))
+      }
+      if (threadsBody?.data && Array.isArray(threadsBody.data)) {
+        setRecentThreads(threadsBody.data.slice(0, 5))
+      }
+      if (auditsBody?.data && Array.isArray(auditsBody.data)) {
+        setRecentAudits(auditsBody.data.slice(0, 5))
       }
     })
 
     return () => {
       cancelled = true
     }
-  }, [accessToken])
+  }, [accessToken, isAdmin])
 
   const handleHeroAsk = (e: FormEvent) => {
     e.preventDefault()
@@ -191,16 +258,16 @@ function DashboardShell() {
             aria-labelledby="recent-activity-heading"
             className="lg:col-span-2 bg-white rounded-2xl border border-indigo-100/80 shadow-2xs overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-slate-500" />
-                <h2 id="recent-activity-heading" className="text-base font-bold text-slate-900">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <History className="w-4 h-4 text-slate-500 shrink-0" />
+                <h2 id="recent-activity-heading" className="text-base font-bold text-slate-900 truncate">
                   Recent activity
                 </h2>
               </div>
               <Link
-                to={isAdmin ? '/admin/audit-logs' : '/documents'}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                to={isAdmin ? '/admin/audit-logs' : '/assistant'}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 shrink-0"
               >
                 <span>View all</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -208,60 +275,86 @@ function DashboardShell() {
             </div>
 
             <ul className="divide-y divide-slate-100">
-              {recentDocs.length > 0
-                ? recentDocs.map((doc) => (
-                    <li key={doc.id}>
+              {(() => {
+                const activityItems: ActivityEntry[] = []
+
+                if (isAdmin && recentAudits.length > 0) {
+                  for (const ev of recentAudits) {
+                    activityItems.push({
+                      id: `audit-${ev.id}`,
+                      label: AUDIT_LABELS[ev.action] ?? ev.action.replace(/_/g, ' '),
+                      subtitle: 'Workspace audit event',
+                      time: new Date(ev.createdAt).toLocaleDateString(),
+                      to: '/admin/audit-logs',
+                      icon: History,
+                      tone: 'bg-indigo-50 text-indigo-600',
+                    })
+                  }
+                } else {
+                  for (const thread of recentThreads) {
+                    activityItems.push({
+                      id: `thread-${thread.id}`,
+                      label: thread.title || 'AI Assistant conversation',
+                      subtitle: 'AI Assistant',
+                      time: new Date(thread.updatedAt).toLocaleDateString(),
+                      to: '/assistant',
+                      icon: Sparkles,
+                      tone: 'bg-indigo-50 text-indigo-600',
+                    })
+                  }
+                  for (const draft of pendingDrafts) {
+                    if (activityItems.length >= 5) break
+                    activityItems.push({
+                      id: `draft-${draft.id}`,
+                      label: `Email draft: ${draft.subject}`,
+                      subtitle: `To ${draft.to}`,
+                      time: new Date(draft.createdAt).toLocaleDateString(),
+                      to: '/assistant',
+                      icon: Mail,
+                      tone: 'bg-amber-50 text-amber-600',
+                    })
+                  }
+                }
+
+                const itemsToRender =
+                  activityItems.length > 0
+                    ? activityItems.slice(0, 5)
+                    : quickTips.map((t) => ({
+                        ...t,
+                        subtitle: t.time,
+                      }))
+
+                return itemsToRender.map((item) => {
+                  const Icon = item.icon
+                  return (
+                    <li key={item.id}>
                       <Link
-                        to="/documents"
-                        className="px-5 py-3.5 flex items-start sm:items-center justify-between gap-3 hover:bg-indigo-50/40 transition-colors"
+                        to={item.to}
+                        className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-indigo-50/40 transition-colors"
                       >
-                        <div className="flex items-start sm:items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-indigo-50 text-indigo-600">
-                            <FileText className="w-4 h-4" />
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${item.tone}`}
+                          >
+                            <Icon className="w-4 h-4" />
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-800 line-clamp-2">
-                              {doc.title}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-slate-800 truncate">
+                              {item.label}
                             </p>
-                            <p className="text-xs text-slate-400 mt-0.5 sm:hidden">
-                              {doc.status} · {new Date(doc.createdAt).toLocaleDateString()}
+                            <p className="text-xs text-slate-400 mt-0.5 truncate sm:hidden">
+                              {item.subtitle} · {item.time}
                             </p>
                           </div>
                         </div>
                         <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
-                          {new Date(doc.createdAt).toLocaleDateString()}
+                          {item.time}
                         </span>
                       </Link>
                     </li>
-                  ))
-                : quickTips.map((item) => {
-                    const Icon = item.icon
-                    return (
-                      <li key={item.id}>
-                        <Link
-                          to={item.to}
-                          className="px-5 py-3.5 flex items-start sm:items-center justify-between gap-3 hover:bg-indigo-50/40 transition-colors"
-                        >
-                          <div className="flex items-start sm:items-center gap-3 min-w-0">
-                            <div
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${item.tone}`}
-                            >
-                              <Icon className="w-4 h-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-800 line-clamp-2">
-                                {item.label}
-                              </p>
-                              <p className="text-xs text-slate-400 mt-0.5 sm:hidden">{item.time}</p>
-                            </div>
-                          </div>
-                          <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
-                            {item.time}
-                          </span>
-                        </Link>
-                      </li>
-                    )
-                  })}
+                  )
+                })
+              })()}
             </ul>
           </section>
 

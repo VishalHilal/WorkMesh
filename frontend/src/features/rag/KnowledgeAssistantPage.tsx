@@ -69,6 +69,26 @@ export function KnowledgeAssistantPage() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   )
+  const [isSidebarRendered, setIsSidebarRendered] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  )
+
+  const setSidebarVisible = useCallback((open: boolean) => {
+    if (open) {
+      setIsSidebarRendered(true)
+      window.requestAnimationFrame(() => setIsSidebarOpen(true))
+    } else {
+      setIsSidebarOpen(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isSidebarOpen && isSidebarRendered) {
+      const timer = window.setTimeout(() => setIsSidebarRendered(false), 220)
+      return () => window.clearTimeout(timer)
+    }
+    return undefined
+  }, [isSidebarOpen, isSidebarRendered])
   const [searchThread, setSearchThread] = useState('')
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
@@ -572,7 +592,7 @@ export function KnowledgeAssistantPage() {
       headerLeftSlot={
         <button
           type="button"
-          onClick={() => setIsSidebarOpen((prev) => !prev)}
+          onClick={() => setSidebarVisible(!isSidebarOpen)}
           className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
           title={isSidebarOpen ? 'Hide Chat History' : 'Open Chat History'}
           aria-label="Toggle Chat History"
@@ -584,14 +604,24 @@ export function KnowledgeAssistantPage() {
     >
       {/* Main Workspace with Thread Sidebar & Chat Container */}
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:py-3 h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] w-full flex gap-4 min-h-0 min-w-0 overflow-hidden">
-        {/* Left Sidebar: Conversation Threads (Drawer on mobile, inline panel on md+) */}
-        {isSidebarOpen && (
-          <div className="fixed inset-0 z-40 flex md:static md:inset-auto md:z-auto">
+        {/* Left Sidebar: Conversation Threads (smooth slide/collapse on mobile & desktop) */}
+        {isSidebarRendered && (
+          <div
+            className={`fixed inset-0 z-40 flex md:static md:inset-auto md:z-auto transition-opacity duration-200 ease-out ${
+              isSidebarOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+          >
             <div
               className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs md:hidden"
-              onClick={() => setIsSidebarOpen(false)}
+              onClick={() => setSidebarVisible(false)}
             />
-            <aside className="relative z-10 w-72 max-w-[85vw] h-full md:h-auto shrink-0 bg-white md:rounded-xl border-r md:border border-slate-200 shadow-lg md:shadow-2xs flex flex-col overflow-hidden">
+            <aside
+              className={`relative z-10 max-w-[85vw] h-full md:h-auto shrink-0 bg-white md:rounded-xl border-r md:border border-slate-200 shadow-lg md:shadow-2xs flex flex-col overflow-hidden transition-all duration-200 ease-out ${
+                isSidebarOpen
+                  ? 'w-72 translate-x-0 md:w-72 md:opacity-100'
+                  : 'w-72 -translate-x-full md:translate-x-0 md:w-0 md:opacity-0 md:border-0'
+              }`}
+            >
             {/* Sidebar Header */}
             <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
               <button
@@ -604,7 +634,7 @@ export function KnowledgeAssistantPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setIsSidebarOpen(false)}
+                onClick={() => setSidebarVisible(false)}
                 className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                 title="Collapse Sidebar"
               >
@@ -1093,7 +1123,7 @@ export function KnowledgeAssistantPage() {
             className="shrink-0 sticky bottom-0 z-10 mt-2 sm:mt-3 bg-white rounded-xl border border-slate-200 p-2 sm:p-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all"
           >
             {/* Mode Toggle */}
-            <div className="flex items-center justify-between gap-2 pb-2 mb-1.5 border-b border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pb-2 mb-1.5 border-b border-slate-100">
               <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
                 <button
                   type="button"
@@ -1153,8 +1183,8 @@ export function KnowledgeAssistantPage() {
               </button>
 
               {isListening && (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700 whitespace-nowrap shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
                   Listening...
                 </span>
               )}
