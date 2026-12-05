@@ -147,7 +147,10 @@ vi.mock('../src/lib/db.js', () => {
               if (where.feedback !== undefined && m.feedback !== where.feedback) continue
               results.push({
                 ...m,
-                thread: { title: t.title, user: { name: 'Test User', email: 'test@workmesh.test' } },
+                thread: {
+                  title: t.title,
+                  user: { firstName: 'Test', lastName: 'User', email: 'test@workmesh.test' },
+                },
               })
             }
           }

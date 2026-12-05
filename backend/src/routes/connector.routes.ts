@@ -1,7 +1,9 @@
 import { Router, type Request, type Response, type NextFunction } from 'express'
+import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import { env } from '../config/env.js'
 import { prisma } from '../lib/db.js'
 import { recordAuditEvent } from '../lib/audit.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
@@ -9,7 +11,288 @@ import { requireRole } from '../middleware/role.middleware.js'
 import { discoverMcpTools, AgentServiceError } from '../services/agent.service.js'
 
 const connectorRouter = Router()
+
+interface OAuthProviderConfig {
+  label: string
+  serverUrl: string
+  transport: 'streamable_http' | 'sse'
+  authorizeUrl: string
+  tokenUrl: string
+  scope: string
+  useBasicAuth?: boolean
+  extraAuthParams?: Record<string, string>
+  getCreds: () => { clientId?: string | undefined; clientSecret?: string | undefined }
+}
+
+const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
+  github: {
+    label: 'GitHub',
+    serverUrl: 'https://api.githubcopilot.com/mcp/',
+    transport: 'streamable_http',
+    authorizeUrl: 'https://github.com/login/oauth/authorize',
+    tokenUrl: 'https://github.com/login/oauth/access_token',
+    scope: 'repo read:org read:user',
+    getCreds: () => ({ clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET }),
+  },
+  notion: {
+    label: 'Notion',
+    serverUrl: 'https://mcp.notion.com/mcp',
+    transport: 'streamable_http',
+    authorizeUrl: 'https://api.notion.com/v1/oauth/authorize',
+    tokenUrl: 'https://api.notion.com/v1/oauth/token',
+    scope: '',
+    useBasicAuth: true,
+    extraAuthParams: { owner: 'user' },
+    getCreds: () => ({ clientId: env.NOTION_CLIENT_ID, clientSecret: env.NOTION_CLIENT_SECRET }),
+  },
+  slack: {
+    label: 'Slack',
+    serverUrl: 'https://mcp.slack.com/mcp',
+    transport: 'streamable_http',
+    authorizeUrl: 'https://slack.com/oauth/v2/authorize',
+    tokenUrl: 'https://slack.com/api/oauth.v2.access',
+    scope: 'channels:read chat:write users:read',
+    getCreds: () => ({ clientId: env.SLACK_CLIENT_ID, clientSecret: env.SLACK_CLIENT_SECRET }),
+  },
+  atlassian: {
+    label: 'Atlassian',
+    serverUrl: 'https://mcp.atlassian.com/v1/mcp',
+    transport: 'streamable_http',
+    authorizeUrl: 'https://auth.atlassian.com/authorize',
+    tokenUrl: 'https://auth.atlassian.com/oauth/token',
+    scope: 'read:jira-work write:jira-work read:confluence-content.all offline_access',
+    extraAuthParams: { audience: 'api.atlassian.com', prompt: 'consent' },
+    getCreds: () => ({
+      clientId: env.ATLASSIAN_CLIENT_ID,
+      clientSecret: env.ATLASSIAN_CLIENT_SECRET,
+    }),
+  },
+}
+
+function resolvePublicBackendUrl(req: Request): string {
+  if (env.PUBLIC_BACKEND_URL) {
+    return env.PUBLIC_BACKEND_URL.replace(/\/+$/, '')
+  }
+  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() || req.protocol
+  return `${proto}://${req.get('host')}`
+}
+
+function resolveFrontendUrl(): string {
+  if (env.FRONTEND_URL) {
+    return env.FRONTEND_URL.replace(/\/+$/, '')
+  }
+  const firstOrigin = env.CORS_ORIGINS.split(',')[0]?.trim() || 'http://localhost:5173'
+  return firstOrigin.replace(/\/+$/, '')
+}
+
+/**
+ * GET /api/v1/connectors/oauth/:provider/callback
+ * Public OAuth 2.0 callback verified via signed JWT state. Exchanges code for token and saves McpServer.
+ */
+connectorRouter.get(
+  '/oauth/:provider/callback',
+  async (req: Request, res: Response): Promise<void> => {
+    const provider = String(req.params.provider || '').toLowerCase()
+    const config = OAUTH_PROVIDERS[provider]
+    const fallbackFrontend = resolveFrontendUrl()
+
+    if (!config) {
+      res.redirect(`${fallbackFrontend}/connectors?oauth=error&message=${encodeURIComponent('Unsupported OAuth provider.')}`)
+      return
+    }
+
+    const oauthError = req.query.error as string | undefined
+    if (oauthError) {
+      res.redirect(`${fallbackFrontend}/connectors?oauth=error&message=${encodeURIComponent(oauthError)}`)
+      return
+    }
+
+    const code = req.query.code as string | undefined
+    const stateToken = req.query.state as string | undefined
+    if (!code || !stateToken) {
+      res.redirect(`${fallbackFrontend}/connectors?oauth=error&message=${encodeURIComponent('Missing OAuth code or state.')}`)
+      return
+    }
+
+    let statePayload: { companyId: string; userId: string; provider: string; frontendOrigin?: string }
+    try {
+      statePayload = jwt.verify(stateToken, env.JWT_ACCESS_SECRET) as typeof statePayload
+      if (statePayload.provider !== provider || !statePayload.companyId) {
+        throw new Error('OAuth state mismatch')
+      }
+    } catch {
+      res.redirect(`${fallbackFrontend}/connectors?oauth=error&message=${encodeURIComponent('OAuth session expired. Please try again.')}`)
+      return
+    }
+
+    const redirectBase = statePayload.frontendOrigin || fallbackFrontend
+    const { clientId, clientSecret } = config.getCreds()
+    if (!clientId || !clientSecret) {
+      res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent(`${config.label} OAuth is not configured on the server.`)}`)
+      return
+    }
+
+    const callbackUrl = `${resolvePublicBackendUrl(req)}/api/v1/connectors/oauth/${provider}/callback`
+
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' }
+      let body: string
+      if (config.useBasicAuth) {
+        const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
+        headers['Authorization'] = `Basic ${basic}`
+        headers['Content-Type'] = 'application/json'
+        body = JSON.stringify({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: callbackUrl,
+        })
+      } else {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        body = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: callbackUrl,
+        }).toString()
+      }
+
+      const tokenRes = await fetch(config.tokenUrl, { method: 'POST', headers, body })
+      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string }
+      if (!tokenRes.ok || !tokenJson.access_token) {
+        const reason = tokenJson.error_description || tokenJson.error || 'Token exchange failed.'
+        res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent(reason)}`)
+        return
+      }
+
+      const existing = await prisma.mcpServer.findFirst({
+        where: { companyId: statePayload.companyId, provider },
+      })
+
+      const server = existing
+        ? await prisma.mcpServer.update({
+            where: { id: existing.id },
+            data: {
+              authToken: tokenJson.access_token,
+              isActive: true,
+              serverUrl: config.serverUrl,
+              transport: config.transport,
+            },
+          })
+        : await prisma.mcpServer.create({
+            data: {
+              companyId: statePayload.companyId,
+              name: config.label,
+              provider,
+              serverUrl: config.serverUrl,
+              transport: config.transport,
+              authToken: tokenJson.access_token,
+              isActive: true,
+            },
+          })
+
+      // Best-effort tool discovery
+      try {
+        const tools = await discoverMcpTools({
+          server_url: server.serverUrl,
+          transport: server.transport,
+          auth_token: server.authToken,
+        })
+        await prisma.mcpServer.update({
+          where: { id: server.id },
+          data: { discoveredTools: tools as unknown as object[], lastDiscoveredAt: new Date() },
+        })
+      } catch {
+        // Tool discovery can be re-run manually from /connectors
+      }
+
+      recordAuditEvent({
+        companyId: statePayload.companyId,
+        userId: statePayload.userId,
+        action: 'MCP_OAUTH_CONNECTED',
+        entityType: 'McpServer',
+        entityId: server.id,
+        details: { provider, name: server.name },
+        ipAddress: req.ip ?? null,
+      }).catch(() => {})
+
+      res.redirect(`${redirectBase}/connectors?oauth=success&provider=${encodeURIComponent(provider)}`)
+    } catch {
+      res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent('Unexpected error completing OAuth connection.')}`)
+    }
+  }
+)
+
 connectorRouter.use(authenticate)
+
+/**
+ * GET /api/v1/connectors/oauth/providers
+ * Return which built-in OAuth providers have client credentials configured.
+ */
+connectorRouter.get('/oauth/providers', (_req: Request, res: Response) => {
+  const status: Record<string, boolean> = {}
+  for (const [key, cfg] of Object.entries(OAUTH_PROVIDERS)) {
+    const { clientId, clientSecret } = cfg.getCreds()
+    status[key] = Boolean(clientId && clientSecret)
+  }
+  res.status(200).json({ success: true, data: status })
+})
+
+/**
+ * GET /api/v1/connectors/oauth/:provider/start
+ * Generate an official OAuth 2.0 authorization URL for a built-in connector.
+ */
+connectorRouter.get(
+  '/oauth/:provider/start',
+  requireRole('ADMIN', 'SUPER_ADMIN', 'MANAGER'),
+  (req: Request, res: Response): void => {
+    const provider = String(req.params.provider || '').toLowerCase()
+    const config = OAUTH_PROVIDERS[provider]
+    if (!config) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: 'Unsupported OAuth provider.' },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const { clientId, clientSecret } = config.getCreds()
+    if (!clientId || !clientSecret) {
+      res.status(503).json({
+        error: {
+          code: 'OAUTH_NOT_CONFIGURED',
+          message: `${config.label} OAuth credentials are not configured on the backend yet.`,
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const companyId = getAuthenticatedCompanyId(req)
+    const userId = req.user!.userId
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+    const state = jwt.sign(
+      { companyId, userId, provider, frontendOrigin: originHeader || resolveFrontendUrl() },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: '10m' }
+    )
+
+    const callbackUrl = `${resolvePublicBackendUrl(req)}/api/v1/connectors/oauth/${provider}/callback`
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: callbackUrl,
+      response_type: 'code',
+      state,
+      ...(config.scope ? { scope: config.scope } : {}),
+      ...(config.extraAuthParams ?? {}),
+    })
+
+    res.status(200).json({
+      success: true,
+      data: { authUrl: `${config.authorizeUrl}?${params.toString()}` },
+    })
+  }
+)
 
 /** Return true only for globally routable IPv4/IPv6 addresses. */
 function isPublicIpAddress(address: string): boolean {

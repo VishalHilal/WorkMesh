@@ -441,7 +441,7 @@ describe('KnowledgeAssistantPage', () => {
     })
   })
 
-  it('toggles between Multi-Agent and Standard RAG mode and submits selected mode', async () => {
+  it('submits queries in default agent mode without mode toggle clutter', async () => {
     let capturedBody: Record<string, unknown> | null = null
     vi.stubGlobal(
       'fetch',
@@ -460,7 +460,7 @@ describe('KnowledgeAssistantPage', () => {
               success: true,
               data: {
                 query: 'Test question',
-                answer: 'RAG Answer',
+                answer: 'Agent Answer',
                 citations: [],
                 model: 'gemini-3.8-flash',
                 grounded: true,
@@ -476,23 +476,15 @@ describe('KnowledgeAssistantPage', () => {
 
     renderPage()
 
-    // 1. By default, Multi-Agent mode is active
-    const multiAgentBtn = screen.getByRole('button', { name: /Multi-Agent/i })
-    const standardRagBtn = screen.getByRole('button', { name: /Standard RAG/i })
-    expect(multiAgentBtn).toBeInTheDocument()
-    expect(standardRagBtn).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Standard RAG/i })).not.toBeInTheDocument()
 
-    // 2. Click Standard RAG toggle
-    fireEvent.click(standardRagBtn)
-
-    // 3. Send message
     const input = screen.getByPlaceholderText(/Ask a question about your company's documents/i)
     fireEvent.change(input, { target: { value: 'Test question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
     await waitFor(() => {
       expect(capturedBody).not.toBeNull()
-      expect(capturedBody?.mode).toBe('rag')
+      expect(capturedBody?.mode).toBe('agent')
     })
   })
 

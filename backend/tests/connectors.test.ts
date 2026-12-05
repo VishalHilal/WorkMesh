@@ -315,4 +315,28 @@ describe('Workspace Outbox & Webhook Connector API', () => {
     )
   })
 
+  it('GET /api/v1/connectors/oauth/providers reports configured OAuth providers', async () => {
+    const res = await request(app)
+      .get('/api/v1/connectors/oauth/providers')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.data).toHaveProperty('github')
+    expect(res.body.data).toHaveProperty('notion')
+    expect(res.body.data).toHaveProperty('slack')
+    expect(res.body.data).toHaveProperty('atlassian')
+  })
+
+  it('GET /api/v1/connectors/oauth/github/start returns 403 for EMPLOYEE and 503 when unconfigured', async () => {
+    const empRes = await request(app)
+      .get('/api/v1/connectors/oauth/github/start')
+      .set('Authorization', `Bearer ${employeeToken}`)
+    expect(empRes.status).toBe(403)
+
+    const adminRes = await request(app)
+      .get('/api/v1/connectors/oauth/github/start')
+      .set('Authorization', `Bearer ${adminToken}`)
+    expect(adminRes.status).toBe(503)
+    expect(adminRes.body.error.code).toBe('OAUTH_NOT_CONFIGURED')
+  })
 })
