@@ -251,3 +251,66 @@ def test_api_agents_run_authorized_success():
     assert body["data"]["agent_path"] == ["supervisor"]
     assert "WorkMesh AI Assistant" in body["data"]["answer"]
     assert body["data"]["iterations"] >= 1
+
+
+
+def test_api_agents_run_executes_discovered_mcp_tool_before_agent_workflow():
+    payload = {
+        "company_id": "company_test_abc",
+        "query": "Search GitHub for the WorkMesh repository",
+        "mcp_servers": [{
+            "id": "mcp_1",
+            "name": "Engineering GitHub",
+            "server_url": "https://8.8.8.8/mcp",
+            "transport": "streamable_http",
+            "discovered_tools": [{"name": "search_repositories", "description": "Search repositories"}],
+        }],
+    }
+    details = {"server_name": "Engineering GitHub", "tool_name": "search_repositories"}
+
+    with (
+        patch("app.api.agents.select_and_execute_mcp_tool", return_value=("Found WorkMesh.", details)),
+        patch("app.api.agents.run_agent_workflow") as run_workflow,
+    ):
+        response = client.post(
+            "/api/v1/agents/run",
+            json=payload,
+            headers=VALID_INTERNAL_HEADERS,
+        )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["agent_handled"] == "mcp_tool"
+    assert response.json()["data"]["answer"] == "Found WorkMesh."
+    assert any(step["step"] == "mcp_tool" for step in response.json()["data"]["agent_steps"])
+    run_workflow.assert_not_called()
+
+
+def test_api_agents_stream_emits_mcp_router_and_tool_steps():
+    payload = {
+        "company_id": "company_test_abc",
+        "query": "Search GitHub for the WorkMesh repository",
+        "mcp_servers": [{
+            "id": "mcp_1",
+            "name": "Engineering GitHub",
+            "server_url": "https://8.8.8.8/mcp",
+            "transport": "streamable_http",
+            "discovered_tools": [{"name": "search_repositories", "description": "Search repositories"}],
+        }],
+    }
+    details = {"server_name": "Engineering GitHub", "tool_name": "search_repositories"}
+
+    with patch(
+        "app.api.agents.select_and_execute_mcp_tool",
+        return_value=("Found WorkMesh.", details),
+    ):
+        response = client.post(
+            "/api/v1/agents/stream",
+            json=payload,
+            headers=VALID_INTERNAL_HEADERS,
+        )
+
+    assert response.status_code == 200
+    assert '"step": "mcp_router"' in response.text
+    assert '"step": "mcp_tool"' in response.text
+    assert 'event: done' in response.text
+    assert "Found WorkMesh." in response.text

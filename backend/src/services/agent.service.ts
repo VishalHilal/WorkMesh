@@ -1,11 +1,28 @@
 import { env } from '../config/env.js'
 
+export interface McpToolSchema {
+  name: string
+  description: string
+  input_schema?: Record<string, unknown> | undefined
+}
+
+export interface McpServerConfig {
+  id: string
+  name: string
+  provider: string
+  server_url: string
+  transport: string
+  auth_token?: string | null | undefined
+  discovered_tools?: McpToolSchema[] | undefined
+}
+
 export interface AgentRunPayload {
   company_id: string
   query: string
   chat_history?: Array<{ role: 'user' | 'assistant'; content: string }> | undefined
   document_ids?: string[] | undefined
   user_memories?: string[] | undefined
+  mcp_servers?: McpServerConfig[] | undefined
 }
 
 export interface AgentCitation {
@@ -141,6 +158,60 @@ export async function runSupervisorAgent(payload: AgentRunPayload): Promise<Agen
       503,
       'AI_SERVICE_UNAVAILABLE'
     )
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+export interface DiscoverMcpToolsPayload {
+  server_url: string
+  transport: string
+  auth_token?: string | null | undefined
+}
+
+/**
+ * Ask the Python AI service to connect to a remote MCP server and run tools/list.
+ */
+export async function discoverMcpTools(
+  payload: DiscoverMcpToolsPayload
+): Promise<McpToolSchema[]> {
+  const url = `${env.AI_SERVICE_URL}/api/v1/mcp/discover`
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 15000)
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Key': env.INTERNAL_API_KEY,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+
+    if (!response.ok) {
+      let errorMessage = `MCP discovery failed with HTTP ${response.status}`
+      try {
+        const errorJson = (await response.json()) as { detail?: string }
+        if (errorJson.detail) errorMessage = errorJson.detail
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new AgentServiceError(errorMessage, response.status, 'MCP_DISCOVERY_ERROR')
+    }
+
+    const body = (await response.json()) as {
+      success: boolean
+      data?: { tools?: McpToolSchema[] }
+    }
+    return body.data?.tools ?? []
+  } catch (err: unknown) {
+    if (err instanceof AgentServiceError) throw err
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new AgentServiceError('MCP server discovery timed out.', 504, 'MCP_TIMEOUT')
+    }
+    throw new AgentServiceError('Unable to reach AI service for MCP discovery.', 503, 'AI_UNAVAILABLE')
   } finally {
     clearTimeout(timeoutId)
   }
