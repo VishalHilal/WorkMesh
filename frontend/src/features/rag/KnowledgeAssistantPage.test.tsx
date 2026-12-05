@@ -657,4 +657,65 @@ describe('KnowledgeAssistantPage', () => {
       expect(screen.getByRole('button', { name: /Download CSV/i })).toBeInTheDocument()
     })
   })
+
+  it('scopes chat query to selected document_ids from the document picker', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/api/v1/rag/threads') {
+        return { ok: true, json: async () => ({ success: true, data: [] }) }
+      }
+      if (url === '/api/v1/documents?status=READY') {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: [
+              {
+                id: 'doc_policy',
+                title: 'HR Leave Policy',
+                fileName: 'hr-leave.pdf',
+                status: 'READY',
+              },
+            ],
+          }),
+        }
+      }
+      if (url === '/api/v1/rag/chat') {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: {
+              query: 'Summarize leave rules',
+              answer: 'Leave policy summary.',
+              citations: [],
+              model: 'gemini-3.8-flash',
+              grounded: true,
+            },
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: /Scope to documents/i }))
+
+    const checkbox = await screen.findByRole('checkbox', { name: /HR Leave Policy/i })
+    fireEvent.click(checkbox)
+
+    expect(screen.getByRole('button', { name: /Remove HR Leave Policy from scope/i })).toBeInTheDocument()
+
+    const input = screen.getByPlaceholderText(/Ask a question about your company's documents/i)
+    fireEvent.change(input, { target: { value: 'Summarize leave rules' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => {
+      const chatCall = fetchMock.mock.calls.find(([u]) => u === '/api/v1/rag/chat')
+      expect(chatCall).toBeDefined()
+      const sentBody = JSON.parse(String(chatCall?.[1]?.body))
+      expect(sentBody.document_ids).toEqual(['doc_policy'])
+    })
+  })
 })
