@@ -49,6 +49,10 @@ class ChatRequest(BaseModel):
         default_factory=list,
         description="Optional saved long-term user memories",
     )
+    mcp_servers: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Active remote MCP servers scoped by the trusted backend tenant",
+    )
 
 
 class ChatData(BaseModel):

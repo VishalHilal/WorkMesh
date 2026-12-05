@@ -5,6 +5,7 @@ import {
   GuardrailIcon,
   KnowledgeIcon,
   MemoryIcon,
+  McpToolIcon,
   OfficeIcon,
   RedactIcon,
   RetrieveIcon,
@@ -66,6 +67,16 @@ const AGENT_META: Record<string, AgentMeta> = {
     Icon: ApprovalIcon,
     tone: 'bg-amber-50 text-amber-600 border-amber-200',
     verb: 'Waiting for approval',
+  },
+  mcp_router: {
+    Icon: McpToolIcon,
+    tone: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    verb: 'Selecting remote tool',
+  },
+  mcp_tool: {
+    Icon: McpToolIcon,
+    tone: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    verb: 'Calling remote tool',
   },
 }
 

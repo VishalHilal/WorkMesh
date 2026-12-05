@@ -24,6 +24,10 @@ class AgentRunRequest(BaseModel):
         default_factory=list,
         description="Optional saved long-term user memories",
     )
+    mcp_servers: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional active remote MCP servers for this tenant",
+    )
 
 
 class AgentRunData(BaseModel):

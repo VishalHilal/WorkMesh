@@ -396,12 +396,38 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     const userMemories = savedMemories.map((m) => m.content)
 
     if (mode === 'agent') {
+      const activeMcpRows = await (prisma.mcpServer?.findMany({
+        where: { companyId, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          provider: true,
+          serverUrl: true,
+          transport: true,
+          authToken: true,
+          discoveredTools: true,
+        },
+      }) ?? Promise.resolve([])).catch(() => [])
+
+      const mcpServers = activeMcpRows.map((s) => ({
+        id: s.id,
+        name: s.name,
+        provider: s.provider,
+        server_url: s.serverUrl,
+        transport: s.transport,
+        auth_token: s.authToken,
+        discovered_tools: Array.isArray(s.discoveredTools)
+          ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
+          : [],
+      }))
+
       const agentResult = await runSupervisorAgent({
         company_id: companyId,
         query,
         chat_history: historyToSend,
         document_ids,
         user_memories: userMemories,
+        ...(mcpServers.length > 0 ? { mcp_servers: mcpServers } : {}),
       })
 
       let persistedDraftPayload:
@@ -452,6 +478,25 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         ...(agentResult.artifact_payload ? { artifact_payload: agentResult.artifact_payload } : {}),
       }
     } else {
+      const activeMcpRows = await (prisma.mcpServer?.findMany({
+        where: { companyId, isActive: true },
+        select: {
+          id: true, name: true, provider: true, serverUrl: true,
+          transport: true, authToken: true, discoveredTools: true,
+        },
+      }) ?? Promise.resolve([])).catch(() => [])
+      const mcpServers = activeMcpRows.map((s) => ({
+        id: s.id,
+        name: s.name,
+        provider: s.provider,
+        server_url: s.serverUrl,
+        transport: s.transport,
+        auth_token: s.authToken,
+        discovered_tools: Array.isArray(s.discoveredTools)
+          ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
+          : [],
+      }))
+
       const ragResult = await sendRagChat({
         company_id: companyId,
         query,
@@ -460,6 +505,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
         chat_history: historyToSend,
         document_ids,
         user_memories: userMemories,
+        ...(mcpServers.length > 0 ? { mcp_servers: mcpServers } : {}),
       })
 
       chatData = {
@@ -685,6 +731,31 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
       ? `${env.AI_SERVICE_URL}/api/v1/agents/stream`
       : `${env.AI_SERVICE_URL}/api/v1/chat/stream`
 
+  const activeMcpRows = await (prisma.mcpServer?.findMany({
+    where: { companyId, isActive: true },
+    select: {
+      id: true,
+      name: true,
+      provider: true,
+      serverUrl: true,
+      transport: true,
+      authToken: true,
+      discoveredTools: true,
+    },
+  }) ?? Promise.resolve([])).catch(() => [])
+
+  const mcpServers = activeMcpRows.map((s) => ({
+    id: s.id,
+    name: s.name,
+    provider: s.provider,
+    server_url: s.serverUrl,
+    transport: s.transport,
+    auth_token: s.authToken,
+    discovered_tools: Array.isArray(s.discoveredTools)
+      ? (s.discoveredTools as Array<{ name: string; description: string; input_schema?: Record<string, unknown> }>)
+      : [],
+  }))
+
   const payload =
     mode === 'agent'
       ? {
@@ -693,6 +764,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           chat_history: historyToSend,
           document_ids,
           user_memories: userMemories,
+          ...(mcpServers.length > 0 ? { mcp_servers: mcpServers } : {}),
         }
       : {
           company_id: companyId,
@@ -701,10 +773,11 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           threshold,
           chat_history: historyToSend,
           document_ids,
-          user_memories: userMemories,
-        }
+           user_memories: userMemories,
+           ...(mcpServers.length > 0 ? { mcp_servers: mcpServers } : {}),
+         }
 
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
   res.setHeader('Cache-Control', 'no-cache, no-transform')
   res.setHeader('Connection', 'keep-alive')
   res.setHeader('X-Accel-Buffering', 'no')
