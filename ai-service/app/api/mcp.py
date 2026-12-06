@@ -16,16 +16,47 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["mcp"])
 
 
+def _format_mcp_exception(exc: BaseException) -> str:
+    """Unwrap TaskGroup/ExceptionGroup errors so underlying HTTP/MCP causes are visible."""
+    leaf_errors: list[str] = []
+
+    def _collect(err: BaseException) -> None:
+        sub = getattr(err, "exceptions", None)
+        if sub:
+            for item in sub:
+                _collect(item)
+            return
+
+        response = getattr(err, "response", None)
+        if response is not None and hasattr(response, "status_code"):
+            body = ""
+            try:
+                body = (response.text or "").strip().replace("\n", " ")[:300]
+            except (AttributeError, RuntimeError, UnicodeDecodeError):
+                body = ""
+            detail = f"HTTP {response.status_code}"
+            if body:
+                detail = f"{detail}: {body}"
+            leaf_errors.append(f"{type(err).__name__} ({detail})")
+            return
+
+        message = str(err).strip() or type(err).__name__
+        leaf_errors.append(f"{type(err).__name__}: {message}")
+
+    _collect(exc)
+    return "; ".join(leaf_errors) if leaf_errors else str(exc)
+
+
 class McpDiscoverRequest(BaseModel):
     server_url: str = Field(..., min_length=1, max_length=2048)
     transport: Literal["streamable_http", "sse"] = Field(default="streamable_http")
-    auth_token: str | None = Field(default=None, max_length=2048)
+    auth_token: str | None = Field(default=None, max_length=16384)
 
 
 class McpExecuteRequest(BaseModel):
     server_url: str = Field(..., min_length=1, max_length=2048)
     transport: Literal["streamable_http", "sse"] = Field(default="streamable_http")
-    auth_token: str | None = Field(default=None, max_length=2048)
+    auth_token: str | None = Field(default=None, max_length=16384)
     server_name: str = Field(default="MCP Server", max_length=255)
     tool_name: str = Field(..., min_length=1, max_length=255)
     arguments: dict[str, Any] = Field(default_factory=dict)
@@ -46,10 +77,11 @@ def discover_mcp_tools_endpoint(payload: McpDiscoverRequest) -> dict:
         )
         return {"success": True, "data": {"tools": tools}}
     except Exception as exc:
-        logger.warning("MCP discovery failed for '%s': %s", payload.server_url, exc)
+        detail = _format_mcp_exception(exc)
+        logger.warning("MCP discovery failed for '%s': %s", payload.server_url, detail)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to discover tools from MCP server: {exc}",
+            detail=f"Failed to discover tools from MCP server: {detail}",
         ) from exc
 
 
@@ -74,7 +106,8 @@ def execute_mcp_tool_endpoint(payload: McpExecuteRequest) -> dict:
             detail=str(exc),
         ) from exc
     except Exception as exc:
-        logger.warning("MCP execution failed for '%s.%s': %s", payload.server_url, payload.tool_name, exc)
+        detail = _format_mcp_exception(exc)
+        logger.warning("MCP execution failed for '%s.%s': %s", payload.server_url, payload.tool_name, detail)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Failed to execute the remote MCP tool.",
