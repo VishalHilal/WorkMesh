@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
+import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { env } from '../config/env.js'
@@ -42,8 +43,67 @@ interface OAuthProviderConfig {
   tokenUrl: string
   scope: string
   useBasicAuth?: boolean
+  useMcpDcr?: boolean
   extraAuthParams?: Record<string, string>
+  extractAccessToken?: (tokenJson: Record<string, unknown>) => string | undefined
   getCreds: () => { clientId?: string | undefined; clientSecret?: string | undefined }
+}
+
+interface McpDcrClientInfo {
+  clientId: string
+  authorizationEndpoint: string
+  tokenEndpoint: string
+}
+
+const mcpDcrClientCache = new Map<string, McpDcrClientInfo>()
+
+async function resolveMcpDcrClient(serverUrl: string, callbackUrl: string): Promise<McpDcrClientInfo> {
+  const origin = new URL(serverUrl).origin
+  const cacheKey = `${origin}::${callbackUrl}`
+  const cached = mcpDcrClientCache.get(cacheKey)
+  if (cached) return cached
+
+  const metaRes = await fetch(`${origin}/.well-known/oauth-authorization-server`, {
+    headers: { Accept: 'application/json' },
+  })
+  if (!metaRes.ok) {
+    throw new Error(`Failed to fetch OAuth metadata for ${origin} (HTTP ${metaRes.status}).`)
+  }
+  const meta = (await metaRes.json()) as {
+    authorization_endpoint?: string
+    token_endpoint?: string
+    registration_endpoint?: string
+  }
+  if (!meta.authorization_endpoint || !meta.token_endpoint || !meta.registration_endpoint) {
+    throw new Error(`OAuth metadata for ${origin} is missing required DCR endpoints.`)
+  }
+
+  const regRes = await fetch(meta.registration_endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      client_name: 'WorkMesh AI',
+      redirect_uris: [callbackUrl],
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }),
+  })
+  if (!regRes.ok) {
+    throw new Error(`Dynamic client registration failed for ${origin} (HTTP ${regRes.status}).`)
+  }
+  const regJson = (await regRes.json()) as { client_id?: string }
+  if (!regJson.client_id) {
+    throw new Error(`Dynamic client registration for ${origin} did not return a client_id.`)
+  }
+
+  const info: McpDcrClientInfo = {
+    clientId: regJson.client_id,
+    authorizationEndpoint: meta.authorization_endpoint,
+    tokenEndpoint: meta.token_endpoint,
+  }
+  mcpDcrClientCache.set(cacheKey, info)
+  return info
 }
 
 const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
@@ -60,11 +120,10 @@ const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
     label: 'Notion',
     serverUrl: 'https://mcp.notion.com/mcp',
     transport: 'streamable_http',
-    authorizeUrl: 'https://api.notion.com/v1/oauth/authorize',
-    tokenUrl: 'https://api.notion.com/v1/oauth/token',
+    authorizeUrl: 'https://mcp.notion.com/authorize',
+    tokenUrl: 'https://mcp.notion.com/token',
     scope: '',
-    useBasicAuth: true,
-    extraAuthParams: { owner: 'user' },
+    useMcpDcr: true,
     getCreds: () => ({ clientId: env.NOTION_CLIENT_ID, clientSecret: env.NOTION_CLIENT_SECRET }),
   },
   slack: {
@@ -73,7 +132,11 @@ const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
     transport: 'streamable_http',
     authorizeUrl: 'https://slack.com/oauth/v2/authorize',
     tokenUrl: 'https://slack.com/api/oauth.v2.access',
-    scope: 'channels:read chat:write users:read',
+    scope: '',
+    extraAuthParams: { user_scope: 'channels:read chat:write users:read' },
+    extractAccessToken: (json) =>
+      (json.authed_user as { access_token?: string } | undefined)?.access_token ||
+      (json.access_token as string | undefined),
     getCreds: () => ({ clientId: env.SLACK_CLIENT_ID, clientSecret: env.SLACK_CLIENT_SECRET }),
   },
   atlassian: {
@@ -138,7 +201,15 @@ connectorRouter.get(
       return
     }
 
-    let statePayload: { companyId: string; userId: string; provider: string; frontendOrigin?: string }
+    let statePayload: {
+      companyId: string
+      userId: string
+      provider: string
+      frontendOrigin?: string
+      codeVerifier?: string
+      dcrClientId?: string
+      dcrTokenEndpoint?: string
+    }
     try {
       statePayload = jwt.verify(stateToken, env.JWT_ACCESS_SECRET) as typeof statePayload
       if (statePayload.provider !== provider || !statePayload.companyId) {
@@ -150,10 +221,11 @@ connectorRouter.get(
     }
 
     const redirectBase = statePayload.frontendOrigin || fallbackFrontend
+    const isDcrFlow = Boolean(statePayload.dcrClientId && statePayload.dcrTokenEndpoint && statePayload.codeVerifier)
     const rawCreds = config.getCreds()
     const clientId = rawCreds.clientId?.trim()
     const clientSecret = rawCreds.clientSecret?.trim()
-    if (!clientId || !clientSecret) {
+    if (!isDcrFlow && (!clientId || !clientSecret)) {
       res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent(`${config.label} OAuth is not configured on the server.`)}`)
       return
     }
@@ -163,7 +235,19 @@ connectorRouter.get(
     try {
       const headers: Record<string, string> = { Accept: 'application/json' }
       let body: string
-      if (config.useBasicAuth) {
+      let tokenEndpoint = config.tokenUrl
+
+      if (isDcrFlow) {
+        tokenEndpoint = statePayload.dcrTokenEndpoint!
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        body = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: statePayload.dcrClientId!,
+          code,
+          redirect_uri: callbackUrl,
+          code_verifier: statePayload.codeVerifier!,
+        }).toString()
+      } else if (config.useBasicAuth) {
         const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
         headers['Authorization'] = `Basic ${basic}`
         headers['Content-Type'] = 'application/json'
@@ -176,16 +260,23 @@ connectorRouter.get(
         headers['Content-Type'] = 'application/x-www-form-urlencoded'
         body = new URLSearchParams({
           grant_type: 'authorization_code',
-          client_id: clientId,
-          client_secret: clientSecret,
+          client_id: clientId!,
+          client_secret: clientSecret!,
           code,
           redirect_uri: callbackUrl,
         }).toString()
       }
 
-      const tokenRes = await fetch(config.tokenUrl, { method: 'POST', headers, body })
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string }
-      if (!tokenRes.ok || !tokenJson.access_token) {
+      const tokenRes = await fetch(tokenEndpoint, { method: 'POST', headers, body })
+      const tokenJson = (await tokenRes.json()) as Record<string, unknown> & {
+        access_token?: string
+        error?: string
+        error_description?: string
+      }
+      const accessToken = config.extractAccessToken
+        ? config.extractAccessToken(tokenJson)
+        : tokenJson.access_token
+      if (!tokenRes.ok || !accessToken) {
         const reason = tokenJson.error_description || tokenJson.error || 'Token exchange failed.'
         res.redirect(`${redirectBase}/connectors?oauth=error&message=${encodeURIComponent(reason)}`)
         return
@@ -199,7 +290,7 @@ connectorRouter.get(
         ? await prisma.mcpServer.update({
             where: { id: existing.id },
             data: {
-              authToken: tokenJson.access_token,
+              authToken: accessToken,
               isActive: true,
               serverUrl: config.serverUrl,
               transport: config.transport,
@@ -212,7 +303,7 @@ connectorRouter.get(
               provider,
               serverUrl: config.serverUrl,
               transport: config.transport,
-              authToken: tokenJson.access_token,
+              authToken: accessToken,
               isActive: true,
             },
           })
@@ -259,7 +350,7 @@ connectorRouter.get('/oauth/providers', (_req: Request, res: Response) => {
   const status: Record<string, boolean> = {}
   for (const [key, cfg] of Object.entries(OAUTH_PROVIDERS)) {
     const { clientId, clientSecret } = cfg.getCreds()
-    status[key] = Boolean(clientId && clientSecret)
+    status[key] = Boolean(cfg.useMcpDcr || (clientId && clientSecret))
   }
   res.status(200).json({ success: true, data: status })
 })
@@ -286,6 +377,42 @@ connectorRouter.get(
       return
     }
 
+    const userId = req.user!.userId
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+    const callbackUrl = `${resolvePublicBackendUrl(req)}/api/v1/connectors/oauth/${provider}/callback`
+
+    if (config.useMcpDcr) {
+      const dcr = await resolveMcpDcrClient(config.serverUrl, callbackUrl)
+      const codeVerifier = randomBytes(32).toString('base64url')
+      const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url')
+      const state = jwt.sign(
+        {
+          companyId,
+          userId,
+          provider,
+          frontendOrigin: originHeader || resolveFrontendUrl(),
+          codeVerifier,
+          dcrClientId: dcr.clientId,
+          dcrTokenEndpoint: dcr.tokenEndpoint,
+        },
+        env.JWT_ACCESS_SECRET,
+        { expiresIn: '10m' }
+      )
+      const params = new URLSearchParams({
+        client_id: dcr.clientId,
+        redirect_uri: callbackUrl,
+        response_type: 'code',
+        state,
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+      })
+      res.status(200).json({
+        success: true,
+        data: { authUrl: `${dcr.authorizationEndpoint}?${params.toString()}` },
+      })
+      return
+    }
+
     const rawCreds = config.getCreds()
     const clientId = rawCreds.clientId?.trim()
     const clientSecret = rawCreds.clientSecret?.trim()
@@ -300,15 +427,12 @@ connectorRouter.get(
       return
     }
 
-    const userId = req.user!.userId
-    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
     const state = jwt.sign(
       { companyId, userId, provider, frontendOrigin: originHeader || resolveFrontendUrl() },
       env.JWT_ACCESS_SECRET,
       { expiresIn: '10m' }
     )
 
-    const callbackUrl = `${resolvePublicBackendUrl(req)}/api/v1/connectors/oauth/${provider}/callback`
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: callbackUrl,
