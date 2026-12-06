@@ -248,3 +248,19 @@ def test_select_and_execute_mcp_tool_respects_tool_permissions(monkeypatch):
     )
     assert denied is None
     llm_deny.assert_not_called()
+
+
+def test_format_mcp_exception_unwraps_taskgroup_and_http_status():
+    import httpx2
+
+    from app.api.mcp import _format_mcp_exception
+
+    req = httpx2.Request("POST", "https://mcp.notion.com/mcp")
+    resp = httpx2.Response(401, request=req, text='{"error":"invalid_token"}')
+    http_err = httpx2.HTTPStatusError("401 Unauthorized", request=req, response=resp)
+    group = ExceptionGroup("unhandled errors in a TaskGroup", [http_err])
+
+    formatted = _format_mcp_exception(group)
+    assert "HTTP 401" in formatted
+    assert "invalid_token" in formatted
+    assert "TaskGroup" not in formatted
