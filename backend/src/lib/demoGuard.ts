@@ -4,11 +4,15 @@ import { prisma } from './db.js'
 export const DEMO_WORKSPACE_SLUG = 'workmesh-tech'
 
 export async function isDemoWorkspace(companyId: string): Promise<boolean> {
-  const company = await prisma.company?.findUnique({
-    where: { id: companyId },
-    select: { slug: true },
-  })
-  return company?.slug === DEMO_WORKSPACE_SLUG
+  try {
+    const company = await prisma.company?.findUnique({
+      where: { id: companyId },
+      select: { slug: true },
+    })
+    return company?.slug === DEMO_WORKSPACE_SLUG
+  } catch {
+    return false
+  }
 }
 
 export async function rejectIfDemoWorkspace(
