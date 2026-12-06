@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod'
 import { Role } from '@prisma/client'
 import { prisma } from '../lib/db.js'
+import { isDemoWorkspace } from '../lib/demoGuard.js'
 import { recordAuditEvent } from '../lib/audit.js'
 import { uploadObject, deleteObject, getPresignedDownloadUrl } from '../lib/storage.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
@@ -132,11 +133,14 @@ reportRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
 
     const { page, limit } = parsed.data
     const skip = (page - 1) * limit
+    const reportWhere = (await isDemoWorkspace(companyId))
+      ? { companyId, userId: req.user!.userId }
+      : { companyId }
 
     const [total, reports] = await Promise.all([
-      prisma.generatedReport.count({ where: { companyId } }),
+      prisma.generatedReport.count({ where: reportWhere }),
       prisma.generatedReport.findMany({
-        where: { companyId },
+        where: reportWhere,
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
@@ -169,8 +173,12 @@ reportRouter.get('/:id/download', async (req: Request, res: Response, next: Next
     const userId = req.user!.userId
     const reportId = String(req.params['id'] ?? '')
 
+    const reportWhere = (await isDemoWorkspace(companyId))
+      ? { id: reportId, companyId, userId }
+      : { id: reportId, companyId }
+
     const report = await prisma.generatedReport.findFirst({
-      where: { id: reportId, companyId },
+      where: reportWhere,
     })
 
     if (!report) {
@@ -219,8 +227,12 @@ reportRouter.delete('/:id', async (req: Request, res: Response, next: NextFuncti
     const userRole = req.user!.role
     const reportId = String(req.params['id'] ?? '')
 
+    const reportWhere = (await isDemoWorkspace(companyId))
+      ? { id: reportId, companyId, userId }
+      : { id: reportId, companyId }
+
     const report = await prisma.generatedReport.findFirst({
-      where: { id: reportId, companyId },
+      where: reportWhere,
     })
 
     if (!report) {

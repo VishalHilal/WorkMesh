@@ -8,14 +8,31 @@ import workmeshLogo from '../../assets/workmesh-logo.png'
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const DEMO_ACCOUNTS = [
-  { role: 'Manager', code: 'MGR-001', email: 'manager.eng@workmesh.test' },
-  { role: 'Employee', code: 'EMP-001', email: 'employee.dev@workmesh.test' },
+  { role: 'Manager', roleKey: 'MANAGER' as const, code: 'MGR-001', email: 'manager.eng@workmesh.test' },
+  { role: 'Employee', roleKey: 'EMPLOYEE' as const, code: 'EMP-001', email: 'employee.dev@workmesh.test' },
 ]
+
+const DEMO_DEVICE_ID_KEY = 'workmesh_demo_device_id'
+
+function getOrCreateDemoDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(DEMO_DEVICE_ID_KEY)
+    if (existing && existing.length >= 8) return existing
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `demo-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+    window.localStorage.setItem(DEMO_DEVICE_ID_KEY, created)
+    return created
+  } catch {
+    return `demo-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+  }
+}
 
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login } = useAuth()
+  const { login, loginDemo } = useAuth()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
@@ -65,10 +82,21 @@ export function LoginPage() {
     }
   }
 
-  const handleFillDemo = (demoEmail: string) => {
-    setEmail(demoEmail)
-    setPassword('WorkMesh@2026!')
+  const handleQuickDemo = async (roleKey: 'EMPLOYEE' | 'MANAGER', roleLabel: string) => {
+    setIsLoading(true)
     setErrors({})
+    try {
+      await loginDemo?.(roleKey, getOrCreateDemoDeviceId())
+      showToast(`Signed into isolated ${roleLabel} demo session`, 'success')
+      const from = (location.state as { from?: { pathname: string } })?.from?.pathname ?? '/'
+      navigate(from, { replace: true })
+    } catch (err) {
+      const message = toUserFriendlyError(err, 'Unable to start demo session.')
+      setErrors({ form: message })
+      showToast(message, 'error')
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   return (
@@ -194,9 +222,10 @@ export function LoginPage() {
                 <button
                   key={acc.email}
                   type="button"
-                  onClick={() => handleFillDemo(acc.email)}
-                  className="p-2 text-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/60 hover:border-indigo-300 transition-colors cursor-pointer"
-                  title={`Sign in as ${acc.role} (${acc.code})`}
+                  disabled={isLoading}
+                  onClick={() => void handleQuickDemo(acc.roleKey, acc.role)}
+                  className="p-2 text-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/60 hover:border-indigo-300 transition-colors cursor-pointer disabled:opacity-60"
+                  title={`Sign in as isolated ${acc.role} (${acc.code})`}
                 >
                   <span className="block text-xs font-bold text-slate-800 leading-tight">
                     {acc.role}

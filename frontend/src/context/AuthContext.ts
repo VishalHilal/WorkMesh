@@ -6,7 +6,18 @@ export interface AuthUser {
   firstName: string
   lastName: string
   companyId: string
+  companySlug?: string
   role: string
+}
+
+export function isDemoWorkspaceUser(user: AuthUser | null | undefined): boolean {
+  if (!user) return false
+  return (
+    user.companySlug === 'workmesh-tech' ||
+    user.email.endsWith('@workmesh.tech') ||
+    user.email === 'manager.eng@workmesh.test' ||
+    user.email === 'employee.dev@workmesh.test'
+  )
 }
 
 export interface RegisterPayload {
@@ -22,6 +33,7 @@ export interface AuthContextType {
   accessToken: string | null
   isAuthenticated: boolean
   login: (email: string, password: string) => Promise<void>
+  loginDemo?: (role: 'EMPLOYEE' | 'MANAGER', deviceId: string) => Promise<void>
   register: (payload: RegisterPayload) => Promise<void>
   logout: () => void
 }

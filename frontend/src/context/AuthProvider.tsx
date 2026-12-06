@@ -93,6 +93,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuth(nextAuth)
   }
 
+  const loginDemo = async (role: 'EMPLOYEE' | 'MANAGER', deviceId: string): Promise<void> => {
+    const res = await fetch(apiUrl('/api/v1/auth/demo-session'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, deviceId }),
+    })
+
+    const body = await res.json()
+
+    if (!res.ok) {
+      const errorMessage = toUserFriendlyError(
+        body?.error?.message,
+        'Unable to start isolated demo session.'
+      )
+      throw new Error(errorMessage)
+    }
+
+    const nextAuth: StoredAuth = {
+      accessToken: body.data.accessToken,
+      user: body.data.user,
+    }
+    try {
+      window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextAuth))
+    } catch {
+      // Ignore storage quota / private-mode errors
+    }
+    setAuth(nextAuth)
+  }
+
   const register = async (payload: RegisterPayload): Promise<void> => {
     const res = await fetch(apiUrl('/api/v1/auth/register'), {
       method: 'POST',
@@ -138,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessToken: auth.accessToken,
         isAuthenticated: !!auth.accessToken && !!auth.user,
         login,
+        loginDemo,
         register,
         logout,
       }}

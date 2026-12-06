@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod'
 import { Role } from '@prisma/client'
 import { prisma } from '../lib/db.js'
+import { isDemoWorkspace } from '../lib/demoGuard.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { requireRole } from '../middleware/role.middleware.js'
 
@@ -58,7 +59,9 @@ auditRouter.get('/', async (req: Request, res: Response, next: NextFunction) => 
       where['entityType'] = entityType
     }
 
-    if (userId) {
+    if (await isDemoWorkspace(companyId)) {
+      where['userId'] = req.user!.userId
+    } else if (userId) {
       where['userId'] = userId
     }
 

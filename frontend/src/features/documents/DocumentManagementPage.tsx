@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../../context'
+import { isDemoWorkspaceUser } from '../../context/AuthContext'
 import { apiUrl } from '../../lib/api'
 import type { DocumentItem } from './types'
 import { DocumentStatusBadge } from './DocumentStatusBadge'
@@ -16,6 +17,7 @@ import {
 
 export function DocumentManagementPage() {
   const { user: caller, accessToken } = useAuth()
+  const isDemoWorkspace = isDemoWorkspaceUser(caller)
   const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [statusFilter, setStatusFilter] = useState<string>('ALL')
   const [isLoading, setIsLoading] = useState(true)
@@ -144,12 +146,14 @@ export function DocumentManagementPage() {
   }
 
   const canDeleteDocument = (doc: DocumentItem): boolean => {
+    if (isDemoWorkspace) return false
     if (isAdmin) return true
     if (caller?.id === doc.uploadedById) return true
     return false
   }
 
   const canRetryDocument = (doc: DocumentItem): boolean => {
+    if (isDemoWorkspace) return false
     const isRetryable = doc.status === 'PENDING' || doc.status === 'FAILED'
     if (!isRetryable) return false
     if (isAdmin) return true
@@ -214,15 +218,17 @@ export function DocumentManagementPage() {
               Upload company documents, monitor AI ingestion progress, and access internal knowledge assets.
             </p>
           </div>
-          <div className="mt-4 sm:mt-0">
-            <button
-              type="button"
-              onClick={() => setIsUploadModalOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 border border-transparent rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
-            >
-              <Upload className="w-4 h-4" /> Upload Document
-            </button>
-          </div>
+          {!isDemoWorkspace && (
+            <div className="mt-4 sm:mt-0">
+              <button
+                type="button"
+                onClick={() => setIsUploadModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 border border-transparent rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
+              >
+                <Upload className="w-4 h-4" /> Upload Document
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Alerts */}
