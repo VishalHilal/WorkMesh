@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Link, useNavigate } from 'react-router-dom'
 import { AuthProvider, ToastProvider, useAuth } from './context'
+import { isDemoWorkspaceUser } from './context/AuthContext'
 import { apiUrl } from './lib/api'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminRoute } from './components/AdminRoute'
@@ -80,10 +81,17 @@ const GENERIC_NAMES = new Set(['employee', 'manager', 'admin', 'superadmin'])
 function DashboardShell() {
   const { user, accessToken } = useAuth()
   const navigate = useNavigate()
+  const isDemoWorkspace = isDemoWorkspaceUser(user)
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
-  const canViewQuality = isAdmin || user?.role === 'MANAGER'
+  const canViewQuality = !isDemoWorkspace && (isAdmin || user?.role === 'MANAGER')
   const rawFirst = user?.firstName?.trim() ?? ''
-  const displayName = rawFirst && !GENERIC_NAMES.has(rawFirst.toLowerCase()) ? rawFirst : ''
+  const displayName = isDemoWorkspace
+    ? user?.role === 'MANAGER'
+      ? 'Manager'
+      : 'Employee'
+    : rawFirst && !GENERIC_NAMES.has(rawFirst.toLowerCase())
+      ? rawFirst
+      : ''
 
   const [heroPrompt, setHeroPrompt] = useState('')
   const [recentDocs, setRecentDocs] = useState<RecentDocItem[]>([])
@@ -103,16 +111,18 @@ function DashboardShell() {
       )
         .then((r) => (r && r.ok ? r.json() : null))
         .catch(() => null),
-      Promise.resolve(
-        fetch(apiUrl('/api/v1/rag/threads'), {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-      )
-        .then((r) => (r && r.ok ? r.json() : null))
-        .catch(() => null),
+      isDemoWorkspace
+        ? Promise.resolve(null)
+        : Promise.resolve(
+            fetch(apiUrl('/api/v1/rag/threads'), {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            })
+          )
+            .then((r) => (r && r.ok ? r.json() : null))
+            .catch(() => null),
     ]
 
-    if (isAdmin) {
+    if (isAdmin && !isDemoWorkspace) {
       requests.push(
         Promise.resolve(
           fetch(apiUrl('/api/v1/audit-logs?page=1&limit=5'), {
@@ -162,7 +172,7 @@ function DashboardShell() {
     return () => {
       cancelled = true
     }
-  }, [accessToken, isAdmin, canViewQuality])
+  }, [accessToken, isAdmin, canViewQuality, isDemoWorkspace])
 
   const handleHeroAsk = (e: FormEvent) => {
     e.preventDefault()
