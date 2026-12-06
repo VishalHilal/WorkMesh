@@ -999,7 +999,13 @@ export function KnowledgeAssistantPage() {
                     <Sparkles className="w-6 h-6" />
                   </div>
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    Hey, {user?.firstName ?? 'there'}. Ready to dive in?
+                    Hey,{' '}
+                    {isDemoWorkspace
+                      ? user?.role === 'MANAGER'
+                        ? 'Manager'
+                        : 'Employee'
+                      : (user?.firstName ?? 'there')}
+                    . Ready to dive in?
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-500 mt-1.5">
                     Ask anything about company knowledge
@@ -1651,12 +1657,6 @@ export function KnowledgeAssistantPage() {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {isListening && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-semibold text-rose-700 whitespace-nowrap">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                    <span className="hidden sm:inline">Listening...</span>
-                  </span>
-                )}
                 <button
                   type="button"
                   onClick={() => (isListening ? stopListening() : startListening())}

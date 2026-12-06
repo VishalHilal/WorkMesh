@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   X,
 } from 'lucide-react'
-import { useAuth } from '../../context'
+import { useAuth, useToast } from '../../context'
 import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
 import type { GeneratedReportItem, ReportFormat, ReportTemplate } from './types'
@@ -29,6 +29,7 @@ function formatBytes(bytes: number): string {
 
 export function ReportsPage() {
   const { accessToken } = useAuth()
+  const { showToast } = useToast()
 
   const [reports, setReports] = useState<GeneratedReportItem[]>([])
   const [isLoadingList, setIsLoadingList] = useState(Boolean(accessToken))
@@ -88,7 +89,9 @@ export function ReportsPage() {
     const trimmedTitle = title.trim()
     const trimmedPrompt = prompt.trim()
     if (!trimmedTitle || !trimmedPrompt) {
-      setError('Both Report Title and Topic / Instructions are required.')
+      const msg = 'Both Report Title and Topic / Instructions are required.'
+      setError(msg)
+      showToast(msg, 'error')
       return
     }
 
@@ -124,9 +127,13 @@ export function ReportsPage() {
       setReports((prev) => [body.data!, ...prev])
       setTitle('')
       setPrompt('')
-      setSuccessMsg(`Report "${body.data.title}" generated successfully.`)
+      const okMsg = `Report "${body.data.title}" generated successfully.`
+      setSuccessMsg(okMsg)
+      showToast(okMsg, 'success')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Report generation failed.')
+      const errMsg = err instanceof Error ? err.message : 'Report generation failed.'
+      setError(errMsg)
+      showToast(errMsg, 'error')
     } finally {
       setIsGenerating(false)
     }

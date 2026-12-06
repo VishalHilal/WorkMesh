@@ -12,7 +12,13 @@ from typing import TYPE_CHECKING
 from docx import Document as DocxDocument
 
 from app.schemas.report import ReportFormat, ReportGenerateData, ReportTemplate
+from app.services.guardrails import validate_user_input
 from app.services.rag import run_rag_pipeline
+
+try:
+    from app.services.fast_paths import classify_fast_path
+except ImportError:
+    classify_fast_path = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -262,6 +268,18 @@ def generate_report(
     document_ids: list[str] | None = None,
 ) -> ReportGenerateData:
     """Synthesize report content from company documents and render DOCX or PDF bytes."""
+    for field_value in (title, prompt):
+        guard = validate_user_input(field_value)
+        if not guard.allowed:
+            raise ValueError(
+                guard.reason or "Report request blocked by safety guardrails."
+            )
+
+    if classify_fast_path is not None:
+        fast = classify_fast_path(prompt, has_docs=bool(document_ids))
+        if fast is not None and fast.kind in {"restricted", "off_topic", "empty", "unclear"}:
+            raise ValueError(fast.answer)
+
     synthesis_query = (
         f"Generate a structured {_TEMPLATE_LABELS[template]} titled '{title}'. "
         f"Include Executive Summary, Key Findings, and Actionable Recommendations. "
@@ -276,6 +294,12 @@ def generate_report(
         threshold=0.25,
         document_ids=document_ids,
     )
+
+    if not rag_result.grounded:
+        raise ValueError(
+            "No matching company documents were found for this report topic. "
+            "Please refine your prompt or select relevant documents."
+        )
 
     if report_format == "docx":
         raw_bytes = _render_docx_bytes(
