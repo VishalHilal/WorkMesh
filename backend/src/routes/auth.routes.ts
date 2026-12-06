@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, signAccessToken } from '../lib/auth.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { requireRole } from '../middleware/role.middleware.js'
 import { recordAuditEvent } from '../lib/audit.js'
+import { DEMO_WORKSPACE_SLUG } from '../lib/demoGuard.js'
 
 const authRouter = Router()
 
@@ -37,6 +38,11 @@ const registerSchema = z.object({
   lastName: z.string().trim().min(1, 'Last name is required').max(50),
   email: z.string().trim().email('Invalid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters').max(100),
+})
+
+const demoSessionSchema = z.object({
+  role: z.enum(['EMPLOYEE', 'MANAGER']),
+  deviceId: z.string().trim().min(8).max(128),
 })
 
 function buildCompanySlug(companyName: string): string {
@@ -139,6 +145,7 @@ authRouter.post('/register', loginLimiter, async (req, res, next) => {
           firstName: user.firstName,
           lastName: user.lastName,
           companyId: company.id,
+          companySlug: company.slug,
           role: membership.role,
         },
       },
@@ -249,7 +256,102 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
           firstName: user.firstName,
           lastName: user.lastName,
           companyId: primaryMembership.companyId,
+          companySlug: primaryMembership.company?.slug,
           role: primaryMembership.role,
+        },
+      },
+      meta: { timestamp: new Date().toISOString() },
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+// Isolated per-device demo session for the shared read-only demo workspace
+authRouter.post('/demo-session', loginLimiter, async (req, res, next) => {
+  try {
+    const parseResult = demoSessionSchema.safeParse(req.body)
+    if (!parseResult.success) {
+      res.status(422).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid demo session request.',
+          details: parseResult.error.flatten().fieldErrors,
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const { role, deviceId } = parseResult.data
+    const company = await prisma.company.findUnique({
+      where: { slug: DEMO_WORKSPACE_SLUG },
+      select: { id: true, slug: true, isActive: true },
+    })
+
+    if (!company || !company.isActive) {
+      res.status(404).json({
+        error: {
+          code: 'DEMO_WORKSPACE_NOT_FOUND',
+          message: 'Shared demo workspace is not available.',
+        },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const deviceHash = crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 12)
+    const demoEmail = `demo-${role.toLowerCase()}-${deviceHash}@workmesh.tech`
+
+    let user = await prisma.user.findUnique({
+      where: { email: demoEmail },
+    })
+
+    if (!user) {
+      const randomPasswordHash = await hashPassword(crypto.randomBytes(24).toString('hex'))
+      user = await prisma.$transaction(async (tx) => {
+        const createdUser = await tx.user.create({
+          data: {
+            email: demoEmail,
+            passwordHash: randomPasswordHash,
+            firstName: 'Demo',
+            lastName: role === 'MANAGER' ? 'Manager' : 'Employee',
+          },
+        })
+        await tx.membership.create({
+          data: {
+            userId: createdUser.id,
+            companyId: company.id,
+            role,
+          },
+        })
+        return createdUser
+      })
+    } else {
+      await prisma.membership.upsert({
+        where: { userId_companyId: { userId: user.id, companyId: company.id } },
+        update: { role },
+        create: { userId: user.id, companyId: company.id, role },
+      })
+    }
+
+    const accessToken = signAccessToken({
+      userId: user.id,
+      companyId: company.id,
+      role,
+    })
+
+    res.status(200).json({
+      data: {
+        accessToken,
+        user: {
+          id: user.id,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          companyId: company.id,
+          companySlug: company.slug,
+          role,
         },
       },
       meta: { timestamp: new Date().toISOString() },

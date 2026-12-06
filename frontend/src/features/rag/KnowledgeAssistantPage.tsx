@@ -36,6 +36,7 @@ import {
   ArrowLeft,
 } from 'lucide-react'
 import { useAuth, useToast } from '../../context'
+import { isDemoWorkspaceUser } from '../../context/AuthContext'
 import { toUserFriendlyError } from '../../lib/errors'
 import { apiUrl } from '../../lib/api'
 import { AppShell } from '../../components/AppShell'
@@ -164,6 +165,7 @@ const STARTER_PROMPTS = [
 
 export function KnowledgeAssistantPage() {
   const { user, accessToken } = useAuth()
+  const isDemoWorkspace = isDemoWorkspaceUser(user)
   const { showToast } = useToast()
   const location = useLocation()
   const initialPromptFromNav = (location.state as { initialPrompt?: string } | null)?.initialPrompt ?? ''
@@ -1425,39 +1427,41 @@ export function KnowledgeAssistantPage() {
                           </span>
                         </button>
 
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-700">
-                          <span className="inline-flex items-center gap-2 font-semibold">
-                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                            <span>Memory</span>
-                          </span>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={memoryToggle}
-                            aria-label="Toggle memory"
-                            onClick={() => {
-                              const nextVal = !memoryToggle
-                              setMemoryToggle(nextVal)
-                              try {
-                                window.localStorage?.setItem(
-                                  'workmesh_memory_enabled',
-                                  String(nextVal)
-                                )
-                              } catch {
-                                // ignore storage errors
-                              }
-                            }}
-                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                              memoryToggle ? 'bg-indigo-600' : 'bg-slate-200'
-                            }`}
-                          >
-                            <span
-                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs transition-transform ${
-                                memoryToggle ? 'translate-x-4' : 'translate-x-0'
+                        {!isDemoWorkspace && (
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-700">
+                            <span className="inline-flex items-center gap-2 font-semibold">
+                              <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                              <span>Memory</span>
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={memoryToggle}
+                              aria-label="Toggle memory"
+                              onClick={() => {
+                                const nextVal = !memoryToggle
+                                setMemoryToggle(nextVal)
+                                try {
+                                  window.localStorage?.setItem(
+                                    'workmesh_memory_enabled',
+                                    String(nextVal)
+                                  )
+                                } catch {
+                                  // ignore storage errors
+                                }
+                              }}
+                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                                memoryToggle ? 'bg-indigo-600' : 'bg-slate-200'
                               }`}
-                            />
-                          </button>
-                        </div>
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs transition-transform ${
+                                  memoryToggle ? 'translate-x-4' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="p-2 border-b border-slate-100">
@@ -1527,20 +1531,22 @@ export function KnowledgeAssistantPage() {
                             })
                         )}
                       </div>
-                      <div className="p-2 border-t border-slate-100 bg-slate-50/70">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDocPickerOpen(false)
-                            setPickerTab('main')
-                            setUploadModalOpen(true)
-                          }}
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 transition-colors cursor-pointer"
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Upload new file</span>
-                        </button>
-                      </div>
+                      {!isDemoWorkspace && (
+                        <div className="p-2 border-t border-slate-100 bg-slate-50/70">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDocPickerOpen(false)
+                              setPickerTab('main')
+                              setUploadModalOpen(true)
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 transition-colors cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload new file</span>
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1702,16 +1708,18 @@ export function KnowledgeAssistantPage() {
       <SourceDrawer citation={selectedCitation} onClose={() => setSelectedCitation(null)} />
 
       {/* Quick Upload Modal inside /assistant */}
-      <DocumentUploadModal
-        isOpen={uploadModalOpen}
-        onClose={() => setUploadModalOpen(false)}
-        onSuccess={(newDoc) => {
-          const item = { id: newDoc.id, title: newDoc.title, fileName: newDoc.fileName }
-          setAvailableDocs((prev) => [item, ...prev])
-          setSelectedDocs((prev) => (prev.some((d) => d.id === item.id) ? prev : [...prev, item]))
-          showToast(`"${newDoc.title}" uploaded and scoped to this chat.`, 'success')
-        }}
-      />
+      {!isDemoWorkspace && (
+        <DocumentUploadModal
+          isOpen={uploadModalOpen}
+          onClose={() => setUploadModalOpen(false)}
+          onSuccess={(newDoc) => {
+            const item = { id: newDoc.id, title: newDoc.title, fileName: newDoc.fileName }
+            setAvailableDocs((prev) => [item, ...prev])
+            setSelectedDocs((prev) => (prev.some((d) => d.id === item.id) ? prev : [...prev, item]))
+            showToast(`"${newDoc.title}" uploaded and scoped to this chat.`, 'success')
+          }}
+        />
+      )}
     </AppShell>
   )
 }

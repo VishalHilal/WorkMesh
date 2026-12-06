@@ -3,6 +3,7 @@ import multer from 'multer'
 import { z } from 'zod'
 import { DocumentStatus, Role } from '@prisma/client'
 import { prisma } from '../lib/db.js'
+import { rejectIfDemoWorkspace } from '../lib/demoGuard.js'
 import { env } from '../config/env.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import {
@@ -94,6 +95,7 @@ const listDocumentsQuerySchema = z.object({
 documentsRouter.post('/upload', handleUploadMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const companyId = getAuthenticatedCompanyId(req)
+    if (await rejectIfDemoWorkspace(companyId, res, 'Document upload')) return
     const uploadedById = req.user!.userId
 
     if (!req.file) {
@@ -300,6 +302,7 @@ documentsRouter.get('/:id', async (req: Request, res: Response, next: NextFuncti
 documentsRouter.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const companyId = getAuthenticatedCompanyId(req)
+    if (await rejectIfDemoWorkspace(companyId, res, 'Document deletion')) return
     const id = req.params.id as string
 
     const document = await prisma.document.findFirst({
@@ -376,6 +379,7 @@ documentsRouter.delete('/:id', async (req: Request, res: Response, next: NextFun
 documentsRouter.post('/:id/retry', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const companyId = getAuthenticatedCompanyId(req)
+    if (await rejectIfDemoWorkspace(companyId, res, 'Document retry')) return
     const id = req.params.id as string
 
     const document = await prisma.document.findFirst({

@@ -10,30 +10,10 @@ import { recordAuditEvent } from '../lib/audit.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { requireRole } from '../middleware/role.middleware.js'
 import type { Prisma } from '@prisma/client'
+import { rejectIfDemoWorkspace } from '../lib/demoGuard.js'
 import { discoverMcpTools, executeMcpTool, AgentServiceError } from '../services/agent.service.js'
 
 const connectorRouter = Router()
-
-const DEMO_WORKSPACE_SLUG = 'workmesh-tech'
-
-async function rejectIfDemoWorkspace(companyId: string, res: Response): Promise<boolean> {
-  const company = await prisma.company?.findUnique({
-    where: { id: companyId },
-    select: { slug: true },
-  })
-  if (company?.slug === DEMO_WORKSPACE_SLUG) {
-    res.status(403).json({
-      error: {
-        code: 'DEMO_WORKSPACE_READ_ONLY',
-        message:
-          'Connectors are read-only in the shared demo workspace. Create your own workspace to connect external integrations.',
-      },
-      meta: { timestamp: new Date().toISOString() },
-    })
-    return true
-  }
-  return false
-}
 
 interface OAuthProviderConfig {
   label: string

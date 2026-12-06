@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from 'express'
 import { prisma } from '../lib/db.js'
+import { isDemoWorkspace, rejectIfDemoWorkspace } from '../lib/demoGuard.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 
 const memoryRouter = Router()
@@ -12,6 +13,10 @@ memoryRouter.use(authenticate)
 memoryRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const companyId = getAuthenticatedCompanyId(req)
+    if (await isDemoWorkspace(companyId)) {
+      res.status(200).json({ success: true, data: [] })
+      return
+    }
     const userId = req.user!.userId
 
     const memories = await prisma.userMemory.findMany({
@@ -43,6 +48,7 @@ memoryRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
 memoryRouter.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const companyId = getAuthenticatedCompanyId(req)
+    if (await rejectIfDemoWorkspace(companyId, res, 'Memory management')) return
     const userId = req.user!.userId
     const id = String(req.params.id)
 

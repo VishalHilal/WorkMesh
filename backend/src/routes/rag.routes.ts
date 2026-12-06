@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/db.js'
+import { isDemoWorkspace } from '../lib/demoGuard.js'
 import { env } from '../config/env.js'
 import { authenticate, getAuthenticatedCompanyId } from '../middleware/auth.middleware.js'
 import { sendRagChat, RagServiceError } from '../services/rag.service.js'
@@ -386,7 +387,10 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
       } | undefined
     }
 
-    const savedMemories = memory_enabled
+    const isDemo = await isDemoWorkspace(companyId)
+    const effectiveMemoryEnabled = memory_enabled && !isDemo
+
+    const savedMemories = effectiveMemoryEnabled
       ? await (prisma.userMemory?.findMany({
           where: { companyId, userId },
           orderBy: { updatedAt: 'desc' },
@@ -593,7 +597,7 @@ ragRouter.post('/chat', async (req: Request, res: Response) => {
     }
 
     // Async best-effort long-term memory extraction scoped to (companyId, userId)
-    if (memory_enabled && typeof extractUserMemories === 'function') {
+    if (effectiveMemoryEnabled && typeof extractUserMemories === 'function') {
       void extractUserMemories(query)
         .then(async (extracted) => {
           if (!extracted.length || !prisma.userMemory) return
@@ -738,7 +742,10 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
     }
   }
 
-  const savedMemories = memory_enabled
+  const isDemo = await isDemoWorkspace(companyId)
+  const effectiveMemoryEnabled = memory_enabled && !isDemo
+
+  const savedMemories = effectiveMemoryEnabled
     ? await (prisma.userMemory?.findMany({
         where: { companyId, userId },
         orderBy: { updatedAt: 'desc' },
@@ -983,7 +990,7 @@ ragRouter.post('/chat/stream', async (req: Request, res: Response) => {
           }
         }
 
-        if (memory_enabled && typeof extractUserMemories === 'function') {
+        if (effectiveMemoryEnabled && typeof extractUserMemories === 'function') {
           void extractUserMemories(query)
             .then(async (extracted) => {
               if (!extracted.length || !prisma.userMemory) return
@@ -1109,32 +1116,35 @@ ragRouter.get('/analytics/quality', async (req: Request, res: Response, next: Ne
       return
     }
 
+    const isDemo = await isDemoWorkspace(companyId)
+    const threadScope = isDemo ? { companyId, userId: req.user!.userId } : { companyId }
+
     const [totalAssistantMessages, thumbsUp, thumbsDown, recentNegativeRows] = await Promise.all([
       prisma.threadMessage.count({
         where: {
           role: 'assistant',
-          thread: { companyId },
+          thread: threadScope,
         },
       }),
       prisma.threadMessage.count({
         where: {
           role: 'assistant',
           feedback: 'up',
-          thread: { companyId },
+          thread: threadScope,
         },
       }),
       prisma.threadMessage.count({
         where: {
           role: 'assistant',
           feedback: 'down',
-          thread: { companyId },
+          thread: threadScope,
         },
       }),
       prisma.threadMessage.findMany({
         where: {
           role: 'assistant',
           feedback: 'down',
-          thread: { companyId },
+          thread: threadScope,
         },
         orderBy: { feedbackAt: 'desc' },
         take: 5,
