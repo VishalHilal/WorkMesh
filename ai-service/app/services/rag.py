@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.schemas.chat import AgentStep, ChatData, ChatMessage, Citation
 from app.schemas.retrieve import ChunkMatch
+from app.services.fast_paths import is_reformat_followup
 from app.services.guardrails import (
     SAFE_REFUSAL_MESSAGE,
     StreamingRedactor,
@@ -16,41 +17,44 @@ from app.services.guardrails import (
 from app.services.llm import call_gemini_api, stream_gemini_api
 from app.services.memory import build_memory_system_suffix
 from app.services.retriever import retrieve_relevant_chunks
+from app.services.token_budget import (
+    FOLLOWUP_MAX_OUTPUT_TOKENS,
+    RAG_MAX_OUTPUT_TOKENS,
+    clip_chunk,
+    contextual_retrieval_query,
+    last_assistant_answer,
+    trim_history,
+)
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are WorkMesh AI, an enterprise assistant for WorkMesh Technologies Pvt. Ltd.
-Your job is to answer employee questions accurately and strictly based on the provided company document excerpts.
+SYSTEM_PROMPT = """You are WorkMesh AI, an assistant for WorkMesh Technologies Pvt. Ltd. Answer employee questions using ONLY the provided context chunks.
+Rules:
+1. Use only facts stated in the chunks. If the answer is not there, say: "I could not find information regarding this in the uploaded company documents." Never guess.
+2. Cite each fact with [Source: <chunk_id>].
+3. Be concise: lead with the direct answer, then at most a few bullets. Expand only if the user asks for detail.
+4. Reply in the user's language.
+5. If part of the question is unrelated to company documents, answer only the company part and add one short line saying you cannot help with the rest.
+6. Never list personal data (salaries, IDs, contact details) of many individuals; share only policy-level or role-level information.
+7. For evaluation/comparison questions: one-line verdict first, then short bold-headed bullets (Strengths, Gaps / Not found, Next steps)."""
 
-Strict Rules:
-1. Answer ONLY using facts directly mentioned in the provided Context Chunks.
-2. If the context does not contain the answer, say clearly: "I could not find information regarding this in the uploaded company documents." Do NOT invent or extrapolate facts.
-3. When providing facts from a chunk, append an inline citation with the exact chunk identifier in brackets, like [Source: <chunk_id>].
-4. Maintain a professional, concise, and helpful tone suitable for an enterprise workspace.
-5. Formatting & Structure:
-   - For evaluation, candidate fit, comparison, or multi-faceted questions:
-     * Start with a direct, one-line verdict or summary.
-     * Follow with structured sections using bold headings: **Key Qualifications & Strengths**, **Gaps / Not Found in Documents**, and **Suggested Next Steps**.
-   - Use clean markdown bullet points with bold lead-ins for readability.
-   - Avoid vague hedges (such as "it depends on your specific requirements"); give a direct, factual synthesis based on the documents."""
+FOLLOWUP_SYSTEM_PROMPT = (
+    "Rewrite the previous assistant answer exactly as the user asks (simpler, shorter, bullets, "
+    "translated, etc.). Use only information in that answer and keep its [Source: ...] tags. Be concise."
+)
+
+NO_RESULTS_MESSAGE = (
+    "I could not find any relevant information in your company documents for this question. "
+    "Please check that the relevant document is uploaded to the Document Hub."
+)
 
 
 def build_user_prompt(query: str, chunks: list[ChunkMatch]) -> str:
     """Format user query and context chunks into an augmented prompt."""
-    context_blocks = []
-    for chunk in chunks:
-        context_blocks.append(
-            f"--- Context Chunk [ID: {chunk.chunk_id}] (Document: {chunk.document_id}) ---\n"
-            f"{chunk.content.strip()}\n"
-        )
-
-    context_str = "\n".join(context_blocks)
-    return (
-        f"Context Chunks from Company Documentation:\n"
-        f"{context_str}\n\n"
-        f"Employee Question: {query}\n\n"
-        f"Please provide a factual answer citing source chunk IDs [Source: <chunk_id>]."
+    context_str = "\n".join(
+        f"[ID: {chunk.chunk_id}]\n{clip_chunk(chunk.content)}\n" for chunk in chunks
     )
+    return f"Context chunks:\n{context_str}\nQuestion: {query}"
 
 
 def build_citations(chunks: list[ChunkMatch], answer: str) -> list[Citation]:
@@ -118,11 +122,39 @@ def run_rag_pipeline(
         )
     ]
 
+    # 0b. Reformat follow-up ("explain that simply", "as bullets"): rewrite last answer, no retrieval
+    history = trim_history(chat_history)
+    if is_reformat_followup(query, bool(history)):
+        previous = last_assistant_answer(chat_history)
+        if previous:
+            raw = call_gemini_api(
+                system_prompt=FOLLOWUP_SYSTEM_PROMPT,
+                user_prompt=f"Previous answer:\n{previous}\n\nRequest: {query}",
+                max_output_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS,
+            )
+            followup_answer, _ = redact_sensitive_output(raw)
+            agent_steps.append(
+                AgentStep(
+                    step="followup_rewrite",
+                    label="Follow-up Rewrite",
+                    status="passed",
+                    detail="Reshaped the previous answer without retrieval",
+                )
+            )
+            return ChatData(
+                query=query,
+                answer=followup_answer,
+                citations=[],
+                model=settings.gemini_model,
+                grounded=False,
+                agent_steps=agent_steps,
+            )
+
     # 1. Retrieve top-k relevant document chunks for the company
     chunks = retrieve_relevant_chunks(
         session=session,
         company_id=company_id,
-        query=query,
+        query=contextual_retrieval_query(query, chat_history),
         top_k=top_k,
         threshold=threshold,
         document_ids=document_ids,
@@ -145,11 +177,7 @@ def run_rag_pipeline(
         )
         return ChatData(
             query=query,
-            answer=(
-                "I could not find any relevant information in your company's uploaded documents "
-                "to answer this question. Please ensure the relevant policy or documentation has "
-                "been uploaded to the Document Hub."
-            ),
+            answer=NO_RESULTS_MESSAGE,
             citations=[],
             model=settings.gemini_model,
             grounded=False,
@@ -174,7 +202,8 @@ def run_rag_pipeline(
     raw_answer = call_gemini_api(
         system_prompt=effective_system_prompt,
         user_prompt=user_prompt,
-        chat_history=chat_history,
+        chat_history=history,
+        max_output_tokens=RAG_MAX_OUTPUT_TOKENS,
     )
     agent_steps.append(
         AgentStep(
@@ -279,6 +308,47 @@ def stream_rag_pipeline(
         )
         yield ("step", steps[-1])
 
+    history = trim_history(chat_history)
+    if is_reformat_followup(query, bool(history)):
+        previous = last_assistant_answer(chat_history)
+        if previous:
+            raw_parts_fu: list[str] = []
+            redactor_fu = StreamingRedactor()
+            for text_chunk in stream_gemini_api(
+                system_prompt=FOLLOWUP_SYSTEM_PROMPT,
+                user_prompt=f"Previous answer:\n{previous}\n\nRequest: {query}",
+                max_output_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS,
+            ):
+                raw_parts_fu.append(text_chunk)
+                safe_text = redactor_fu.feed(text_chunk)
+                if safe_text:
+                    yield ("token", {"text": safe_text})
+            tail_fu = redactor_fu.flush()
+            if tail_fu:
+                yield ("token", {"text": tail_fu})
+            fu_answer, _ = redact_sensitive_output("".join(raw_parts_fu).strip())
+            steps.append(
+                {
+                    "step": "followup_rewrite",
+                    "label": "Follow-up Rewrite",
+                    "status": "passed",
+                    "detail": "Reshaped the previous answer without retrieval",
+                }
+            )
+            yield ("step", steps[-1])
+            yield (
+                "done",
+                {
+                    "query": query,
+                    "answer": fu_answer,
+                    "citations": [],
+                    "model": settings.gemini_model,
+                    "grounded": False,
+                    "agent_steps": steps,
+                },
+            )
+            return
+
     yield (
         "step",
         {
@@ -291,18 +361,14 @@ def stream_rag_pipeline(
     chunks = retrieve_relevant_chunks(
         session=session,
         company_id=company_id,
-        query=query,
+        query=contextual_retrieval_query(query, chat_history),
         top_k=top_k,
         threshold=threshold,
         document_ids=document_ids,
     )
 
     if not chunks:
-        empty_msg = (
-            "I could not find any relevant information in your company's uploaded documents "
-            "to answer this question. Please ensure the relevant policy or documentation has "
-            "been uploaded to the Document Hub."
-        )
+        empty_msg = NO_RESULTS_MESSAGE
         steps.append(
             {
                 "step": "pgvector_retrieve",
@@ -355,7 +421,8 @@ def stream_rag_pipeline(
     for text_chunk in stream_gemini_api(
         system_prompt=effective_system_prompt,
         user_prompt=user_prompt,
-        chat_history=chat_history,
+        chat_history=history,
+        max_output_tokens=RAG_MAX_OUTPUT_TOKENS,
     ):
         raw_parts.append(text_chunk)
         safe_text = redactor.feed(text_chunk)

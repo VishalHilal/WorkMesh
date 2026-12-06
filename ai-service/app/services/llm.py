@@ -31,6 +31,7 @@ def call_gemini_with_usage(
     system_prompt: str,
     user_prompt: str,
     chat_history: list[ChatMessage] | None = None,
+    max_output_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Invoke Google Gemini API and return answer text alongside token & latency telemetry."""
     started = time.perf_counter()
@@ -74,7 +75,7 @@ def call_gemini_with_usage(
         "contents": contents,
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 2048,
+            "maxOutputTokens": max_output_tokens or 2048,
         },
     }
 
@@ -145,12 +146,14 @@ def call_gemini_api(
     system_prompt: str,
     user_prompt: str,
     chat_history: list[ChatMessage] | None = None,
+    max_output_tokens: int | None = None,
 ) -> str:
     """Invoke Google Gemini API and return synthesized text (backwards-compatible wrapper)."""
     result = call_gemini_with_usage(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         chat_history=chat_history,
+        max_output_tokens=max_output_tokens,
     )
     return str(result["text"])
 
@@ -159,6 +162,7 @@ def stream_gemini_api(
     system_prompt: str,
     user_prompt: str,
     chat_history: list[ChatMessage] | None = None,
+    max_output_tokens: int | None = None,
 ) -> Iterator[str]:
     """Stream text chunks from Google Gemini's SSE generateContent endpoint."""
     if not settings.gemini_api_key:
@@ -181,7 +185,7 @@ def stream_gemini_api(
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048},
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_output_tokens or 2048},
     }
 
     try:

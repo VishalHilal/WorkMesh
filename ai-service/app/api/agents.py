@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.database import get_engine
 from app.schemas.agent import AgentRunData, AgentRunRequest, AgentRunResponse
 from app.schemas.chat import ChatMessage
+from app.services.fast_paths import OFF_TOPIC_REPLY, classify_fast_path
 from app.services.guardrails import (
     SAFE_REFUSAL_MESSAGE,
     StreamingRedactor,
@@ -36,6 +37,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["agents"])
 
 
+def _skip_mcp_router(payload: AgentRunRequest) -> bool:
+    """True when a zero-LLM fast path will answer, so the MCP router call would be wasted."""
+    fast = classify_fast_path(
+        payload.query,
+        has_history=bool(payload.chat_history),
+        has_docs=bool(payload.document_ids),
+        allow_off_topic=not payload.mcp_servers,
+    )
+    if fast is None:
+        return False
+    return not (fast.kind == "restricted" and payload.mcp_servers)
+
+
 @router.post(
     "/agents/run",
     response_model=AgentRunResponse,
@@ -48,7 +62,7 @@ def run_agent_graph_endpoint(payload: AgentRunRequest) -> AgentRunResponse:
         chat_history_dicts = [msg.model_dump() for msg in payload.chat_history]
         guard = validate_user_input(payload.query)
         mcp_error_step = None
-        if guard.allowed and payload.mcp_servers:
+        if guard.allowed and payload.mcp_servers and not _skip_mcp_router(payload):
             try:
                 mcp_result = select_and_execute_mcp_tool(
                     payload.query,
@@ -215,7 +229,7 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
             )
             yield _sse("step", steps[-1])
 
-        if payload.mcp_servers:
+        if payload.mcp_servers and not _skip_mcp_router(payload):
             mcp_router_step = {
                 "step": "mcp_router",
                 "label": "Remote MCP Tool Router",
@@ -298,6 +312,8 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
         sup_state: AgentState = {
             "company_id": payload.company_id,
             "query": payload.query,
+            "document_ids": payload.document_ids,
+            "messages": [msg.model_dump() for msg in payload.chat_history],
             "iteration_count": 0,
             "agent_path": [],
             "agent_steps": [],
@@ -320,7 +336,7 @@ def stream_agent_graph_endpoint(payload: AgentRunRequest) -> StreamingResponse:
         route = sup_out.get("route", "FINISH")
 
         if route == "FINISH":
-            answer = sup_out.get("final_response") or "How can I assist you today?"
+            answer = sup_out.get("final_response") or OFF_TOPIC_REPLY
             for word in answer.split(" "):
                 yield _sse("token", {"text": word + " "})
             yield _sse(
