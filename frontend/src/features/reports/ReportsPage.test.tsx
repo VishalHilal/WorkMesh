@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { ReportsPage } from './ReportsPage'
 import { AuthContext, type AuthContextType } from '../../context/AuthContext'
+import { ToastProvider } from '../../context/ToastContext'
 
 const mockAuthValue: AuthContextType = {
   user: {
@@ -37,7 +38,9 @@ function renderReportsPage() {
   return render(
     <AuthContext.Provider value={mockAuthValue}>
       <MemoryRouter>
-        <ReportsPage />
+        <ToastProvider>
+          <ReportsPage />
+        </ToastProvider>
       </MemoryRouter>
     </AuthContext.Provider>
   )
@@ -102,7 +105,7 @@ describe('ReportsPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('HR Leave Brief')).toBeInTheDocument()
-      expect(screen.getByText(/generated successfully/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/generated successfully/i).length).toBeGreaterThan(0)
     })
   })
 

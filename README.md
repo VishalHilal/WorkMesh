@@ -1,7 +1,6 @@
 <div align="center">
 
-<!-- Replace with your logo: docs/assets/logo.png -->
-<img src="docs/assets/logo.png" width="96" alt="WorkMesh AI logo" />
+<img src="frontend/src/assets/workmesh-logo.png" width="84" alt="WorkMesh AI logo" />
 
 # WorkMesh AI
 
@@ -17,15 +16,13 @@
 ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?style=flat-square&logo=docker&logoColor=white)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
 
-[Quickstart](#-quickstart) ·
-[Architecture](#-architecture) ·
 [Features](#-features) ·
+[Usage Guide](#-usage-guide) ·
+[Architecture](#-architecture) ·
+[Quickstart](#-quickstart) ·
 [Testing](#-testing) ·
 [Runbook](docs/OPERATIONS_RUNBOOK.md) ·
-[Live Demo](https://your-demo-url)
-
-<!-- Replace with a real demo GIF: docs/assets/demo.gif -->
-<img src="docs/assets/demo.gif" width="800" alt="WorkMesh AI demo" />
+[Live Demo](https://work-mesh-sigma.vercel.app)
 
 </div>
 
@@ -43,22 +40,32 @@ WorkMesh AI puts search, agents, and report generation in one workspace where **
 
 | | Feature | What it does |
 | :-: | :--- | :--- |
-| 🔒 | **Multi-tenant auth and RBAC** | `EMPLOYEE`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` roles. JWT `companyId` isolation on every query, vector search, S3 key, and audit log. |
-| 📄 | **Document Hub** | Drag-and-drop PDF/DOCX/TXT upload to private S3, pgvector chunking, retry endpoint, live status polling. |
-| 🔎 | **Grounded RAG assistant** | Semantic search with inline citations, a Source Drawer, and persistent multi-session threads. |
-| 🧠 | **LangGraph supervisor** | Routes intent between `knowledge_agent` and `office_agent` with cycle guardrails (`MAX_SUPERVISOR_ITERATIONS = 3`). |
-| ✉️ | **Human-in-the-loop email (MCP)** | Drafts pause at `human_approval_node` with a UUID4 `approval_token`. Review, approve, or reject inline. |
+| 🔒 | **Multi-tenant auth & RBAC** | `EMPLOYEE`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` roles. JWT `companyId` isolation on every query, vector search, S3 key, and audit log. |
+| 🧪 | **Isolated demo sandbox** | Self-serve workspace signup plus per-device isolated read-only Quick Demo sessions (`POST /api/v1/auth/demo-session`) with scoped chat, reports, and analytics. |
+| 📄 | **Document Hub** | Drag-and-drop PDF/DOCX/TXT upload to private S3, pgvector chunking (768-dim), retry endpoint, and live status polling. |
+| 🔎 | **Grounded RAG + SSE streaming** | Semantic search with inline citations, Source Drawer, persistent multi-session threads, long-term user memory, and live Agent Steps timeline. |
+| 🧠 | **LangGraph supervisor & fast paths** | Routes intent between `knowledge_agent` and `office_agent` (`MAX_SUPERVISOR_ITERATIONS = 3`) with zero-LLM fast paths and token-budget trimming. |
+| 🔌 | **Remote MCP connectors (OAuth 2.1)** | Connect GitHub, Notion (Dynamic Client Registration + PKCE), Slack, Atlassian, and Custom HTTPS MCP servers with SSRF validation and per-tool permissions. |
+| ✉️ | **Human-in-the-loop approvals** | Email drafts and write MCP tool calls pause for inline user review, argument editing, approval, or rejection via single-use tokens. |
 | 📊 | **Report generation** | Grounded `.pdf` and `.docx` reports stored privately in S3 and delivered via short-lived presigned URLs. |
-| 🛡️ | **Production hardening** | `X-Request-Id` tracing, strict CORS allowlist, 1 MB payload limit, readiness probe, graceful shutdown, admin audit log viewer. |
+| 🛡️ | **Guardrails, observability & audit** | Pre-LLM prompt-injection defense, streaming PII/secret redaction, LangSmith tracing, golden RAG evals, `X-Request-Id`, and admin audit logs. |
 
-<!-- Add screenshots here -->
-<!--
-<p align="center">
-  <img src="docs/assets/chat.png" width="32%" alt="Chat with citations" />
-  <img src="docs/assets/approval.png" width="32%" alt="Email approval" />
-  <img src="docs/assets/audit.png" width="32%" alt="Audit log" />
-</p>
--->
+---
+
+## 📖 Usage Guide
+
+Visit the [Live Demo](https://work-mesh-sigma.vercel.app) and sign in using either option:
+
+- **1-Click Quick Demo (`Manager` / `Employee`)**: Launches an isolated per-device session (`POST /api/v1/auth/demo-session`) over seeded company documents. Your chat history and generated reports stay private to your browser, while uploads, memory, and connectors remain read-only.
+- **Create a Free Workspace (`/signup`)**: Provisions your own isolated tenant (`companyId`) with separate users, documents, vectors, memories, and connector tokens—never shared with demo users or other workspaces.
+
+| Feature | How it works |
+| :--- | :--- |
+| **Document Hub** (`/documents`) | Upload PDF, DOCX, or TXT files (up to 10 MB) to private S3, monitor `PENDING → PROCESSING → READY` ingestion into `pgvector`, or download via presigned URLs. |
+| **AI Assistant** (`/assistant`) | Ask questions (or use voice input), scope queries to specific documents, toggle long-term memory, inspect clickable `[Source: ...]` citations in the Source Drawer, and watch live Agent Steps. |
+| **Remote MCP Connectors** (`/connectors`) | Connect **GitHub**, **Notion** (OAuth 2.1 DCR + PKCE), **Slack**, **Atlassian** (Jira & Confluence), or any **Custom HTTPS MCP server**. Discover live tools, set per-tool policies (`Auto`, `Require Approval`, `Deny`), and review/edit write actions inline before execution. |
+| **Reports** (`/reports`) | Generate grounded `.pdf` or `.docx` reports from company documents (with pre-generation guardrail & topic validation) and download them via short-lived presigned URLs. |
+| **Admin & Audit** (`/admin/users`, `/admin/audit-logs`) | Manage workspace member roles (`EMPLOYEE`, `MANAGER`, `ADMIN`, `SUPER_ADMIN`) and review immutable audit logs for auth, document, report, and MCP events. |
 
 ---
 
@@ -100,21 +107,26 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    REQ([User request]) --> SUP{"Supervisor<br/>(max 3 iterations)"}
+    REQ([User request]) --> FP{"Fast paths<br/>(zero-LLM)"}
+    FP -->|greeting / utility / off-topic / unsafe| END([Final response])
+    FP -->|needs reasoning| MCP{"Remote MCP Router<br/>(if connectors enabled)"}
 
+    MCP -->|read tool auto| EXEC["Execute MCP tool"]
+    MCP -->|write tool| HA{{"Human approval<br/>(single-use token)"}}
+    HA -->|approved| EXEC
+    HA -->|rejected| END
+    EXEC --> END
+
+    MCP -->|no tool match| SUP{"Supervisor<br/>(max 3 iterations)"}
     SUP -->|company knowledge| KA["knowledge_agent<br/>RAG + citations"]
-    SUP -->|drafting / actions| OA["office_agent<br/>MCP email tools"]
-    SUP -->|done or limit reached| END([Final response])
+    SUP -->|drafting / spreadsheets| OA["office_agent<br/>Drafts & analytics"]
+    SUP -->|done or limit reached| END
 
     KA --> SUP
-    OA --> HA{{"human_approval_node"}}
-
-    HA -->|approved| SEND["Send email"]
-    HA -->|rejected| SUP
-    SEND --> END
+    OA --> SUP
 ```
 
-### Human-in-the-loop email approval
+### Human-in-the-loop MCP tool approval
 
 ```mermaid
 sequenceDiagram
@@ -122,20 +134,21 @@ sequenceDiagram
     participant FE as Frontend
     participant BE as Backend
     participant AI as AI Service
-    participant DB as PostgreSQL
+    participant MCP as Remote MCP Server
 
-    U->>FE: "Draft an email to the vendor"
-    FE->>BE: POST /api/v1/chat
-    BE->>AI: Forward request + tenant context
-    AI->>AI: office_agent drafts email
-    AI->>DB: Persist draft + approval_token (UUID4)
-    AI-->>BE: Draft pending approval
-    BE-->>FE: EmailDraftPanel data
-    U->>FE: Review and approve
-    FE->>BE: POST approve (approval_token)
-    BE->>AI: Resume graph
-    AI->>DB: Mark approved + write audit log
-    AI-->>FE: Email sent
+    U->>FE: "Create a GitHub issue for the login bug"
+    FE->>BE: POST /api/v1/rag/stream
+    BE->>AI: Forward query + enabled MCP servers
+    AI->>AI: Select tool & check policy (auto / approve / deny)
+    AI-->>BE: Pause write action + approval_token + arguments
+    BE-->>FE: Render inline MCP approval card
+    U->>FE: Review / edit arguments and click Approve
+    FE->>BE: POST /api/v1/connectors/mcp/actions/approve
+    BE->>AI: POST /api/v1/mcp/execute (approved arguments)
+    AI->>MCP: tools/call over HTTPS
+    MCP-->>AI: Tool output
+    AI-->>BE: Result + summary
+    BE-->>FE: Display result + write audit log
 ```
 
 ### Tech stack
@@ -144,7 +157,7 @@ sequenceDiagram
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Vitest, Playwright |
 | **Backend** | Node.js, Express 5, TypeScript, Prisma ORM v7, Zod, Helmet, rate limiter, Vitest + Supertest |
-| **AI service** | Python 3.11+, FastAPI, LangGraph, Google Gemini, SQLAlchemy + pgvector, python-docx, pypdf, Ruff, Pytest |
+| **AI service** | Python 3.11+, FastAPI, LangGraph, Google Gemini, LangSmith, MCP SDK (`streamable_http` / `sse`), SQLAlchemy + pgvector, python-docx, pypdf, Ruff, Pytest |
 | **Infrastructure** | Neon PostgreSQL (pgvector), Neon S3-compatible storage, multi-stage Dockerfiles, Docker Compose |
 
 ---
@@ -201,7 +214,7 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-**4. Frontend**
+**4. Frontend** (runs on `http://localhost:5173`)
 
 ```bash
 cd frontend
@@ -217,9 +230,9 @@ npm run dev
 
 | Suite | Tests | Result |
 | :--- | :-: | :--- |
-| AI Service | 90 | RAG, supervisor, MCP email, reports |
-| Backend | 104 | Auth, RBAC, documents, threads, approvals, audit, security, health |
-| Frontend | 42 | Component and integration tests |
+| AI Service | 162 | Fast paths, RAG, supervisor, guardrails, MCP client, evals, reports |
+| Backend | 128 | Auth, RBAC, documents, threads, MCP connectors, approvals, audit, health |
+| Frontend | 42+ | Component and integration tests |
 | E2E (Playwright) | 4 | Auth redirect, navigation, email approval, report generation |
 
 <details>
@@ -262,13 +275,14 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 - [x] Multi-tenant auth and RBAC
 - [x] Document ingestion and grounded RAG with citations
-- [x] LangGraph supervisor with human-in-the-loop email approval
+- [x] SSE streaming responses with live Agent Steps timeline
+- [x] LangGraph supervisor with human-in-the-loop approvals
+- [x] Remote MCP connectors (GitHub, Notion DCR + PKCE, Slack, Atlassian, Custom HTTPS)
+- [x] Zero-LLM fast paths, token-budget trimming, guardrails, and LangSmith evals
 - [x] PDF/DOCX report generation
-- [x] Audit logging and production hardening
-- [ ] Streaming responses
-- [ ] Additional MCP tools (calendar, tickets)
-- [ ] SSO (SAML / OIDC)
-- [ ] Usage analytics dashboard
+- [x] Audit logging, isolated demo sandbox, and production hardening
+- [ ] Enterprise SSO (SAML / OIDC)
+- [ ] Workspace billing and quota metering
 
 ---
 
@@ -290,6 +304,6 @@ Released under the [MIT License](LICENSE).
 
 <div align="center">
 
-Built by [Vishal](https://github.com/VishalHilal)
+Built by [Vishal](https://github.com/VishalHilal) · Created for learning and portfolio demonstration purposes only.
 
 </div>
