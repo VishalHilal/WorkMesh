@@ -20,10 +20,10 @@ def test_build_user_prompt():
         )
     ]
     prompt = build_user_prompt("What is the PTO policy?", chunks)
-    assert "Context Chunks from Company Documentation:" in prompt
+    assert "Context chunks:" in prompt
     assert "[ID: chunk-1]" in prompt
     assert "Employees get 15 days PTO." in prompt
-    assert "Employee Question: What is the PTO policy?" in prompt
+    assert "Question: What is the PTO policy?" in prompt
 
 
 def test_build_citations():
