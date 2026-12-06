@@ -275,7 +275,7 @@ function DashboardShell() {
               <div className="flex items-center gap-2 min-w-0">
                 <History className="w-4 h-4 text-slate-500 shrink-0" />
                 <h2 id="recent-activity-heading" className="text-base font-bold text-slate-900 truncate">
-                  Recent activity
+                  {isDemoWorkspace ? 'Quick start' : 'Recent activity'}
                 </h2>
               </div>
               <Link
@@ -317,10 +317,14 @@ function DashboardShell() {
                   }
                 }
 
+                const visibleTips = isDemoWorkspace
+                  ? quickTips.filter((t) => t.id !== 'act_3')
+                  : quickTips
+
                 const itemsToRender =
                   activityItems.length > 0
                     ? activityItems.slice(0, 5)
-                    : quickTips.map((t) => ({
+                    : visibleTips.map((t) => ({
                         ...t,
                         subtitle: t.time,
                       }))
