@@ -516,13 +516,15 @@ export function ConnectorsPage() {
                     </button>
                     {canEditConnectors && (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(selectedServer)}
-                          className="px-3 py-1.5 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                        >
-                          Edit
-                        </button>
+                        {selectedServer.provider === 'custom' && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(selectedServer)}
+                            className="px-3 py-1.5 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void toggleServer(selectedServer)}
