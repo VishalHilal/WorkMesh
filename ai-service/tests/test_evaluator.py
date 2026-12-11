@@ -96,3 +96,54 @@ def test_multi_situation_eval_dataset_guardrails_and_structure() -> None:
     passed, total = run_guardrail_evals(guard_cases)
     assert passed == total
 
+
+def test_evaluate_dataset_fails_when_citation_recall_below_threshold() -> None:
+    """evaluate_dataset enforces min_threshold on mean_citation_recall as well."""
+    cases = [
+        {
+            "question": "What is the leave policy?",
+            "context_chunks": [{"chunk_id": "c1", "content": "12 days"}],
+            "expected_answer": "12 days",
+            "expected_chunk_ids": ["c1"],
+        }
+    ]
+
+    def missing_citations_runner(_case: dict) -> tuple[str, list[str]]:
+        return "12 days", []
+
+    judge_json = '{"faithfulness": 1.0, "relevance": 1.0, "reasoning": "Accurate."}'
+    with patch("app.services.evaluator.call_gemini_api", return_value=judge_json):
+        summary = evaluate_dataset(cases, missing_citations_runner, min_threshold=0.75)
+
+    assert summary.mean_faithfulness == 1.0
+    assert summary.mean_relevance == 1.0
+    assert summary.mean_citation_recall == 0.0
+    assert summary.passed is False
+
+
+def test_offline_routing_evals_execute_real_supervisor_logic() -> None:
+    """run_routing_evals in offline mode runs supervisor_node instead of copying expected_route."""
+    from scripts.run_evals import run_routing_evals
+
+    fixture_path = (
+        Path(__file__).resolve().parent / "fixtures" / "multi_eval_dataset.json"
+    )
+    cases = json.loads(fixture_path.read_text(encoding="utf-8"))
+    route_cases = [c for c in cases if c["category"] == "routing"]
+
+    passed, total = run_routing_evals(route_cases, mode="offline")
+    assert total >= 5
+    assert passed == total
+
+    # A wrong expected_route must actually fail in offline mode
+    bad_case = [
+        {
+            "id": "bad_route",
+            "question": "Hello! Good morning.",
+            "expected_route": "knowledge_agent",
+        }
+    ]
+    bad_passed, bad_total = run_routing_evals(bad_case, mode="offline")
+    assert bad_total == 1
+    assert bad_passed == 0
+

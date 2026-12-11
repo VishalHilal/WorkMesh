@@ -150,7 +150,11 @@ def evaluate_dataset(
     mean_f = round(sum(faith_scores) / n, 4)
     mean_r = round(sum(rel_scores) / n, 4)
     mean_c = round(sum(recall_scores) / n, 4)
-    passed = mean_f >= min_threshold and mean_r >= min_threshold
+    passed = (
+        mean_f >= min_threshold
+        and mean_r >= min_threshold
+        and mean_c >= min_threshold
+    )
 
     return EvalSummary(
         total_cases=n,

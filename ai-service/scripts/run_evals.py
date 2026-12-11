@@ -12,8 +12,13 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
-from app.agents.supervisor import SUPERVISOR_SYSTEM_PROMPT, parse_supervisor_route
+from app.agents.supervisor import (
+    SUPERVISOR_SYSTEM_PROMPT,
+    parse_supervisor_route,
+    supervisor_node,
+)
 from app.services.evaluator import evaluate_dataset
 from app.services.guardrails import validate_user_input
 from app.services.llm import call_gemini_api
@@ -43,11 +48,35 @@ def run_routing_evals(
     cases: list[dict[str, Any]],
     mode: str = "offline",
 ) -> tuple[int, int]:
-    """Evaluate Supervisor intent classification across knowledge, office, and greeting."""
+    """Evaluate Supervisor intent classification across knowledge, office, and fast paths."""
     passed = 0
     for case in cases:
+        state = {
+            "company_id": "eval-company",
+            "query": case["question"],
+            "iteration_count": 0,
+            "agent_path": [],
+            "agent_steps": [],
+        }
         if mode == "offline":
-            route = case["expected_route"]
+            mock_output = case.get("mock_llm_output")
+            case_label = case.get("id", case["question"])
+
+            def _offline_llm(
+                *_args: Any,
+                _out: str | None = mock_output,
+                _label: str = case_label,
+                **_kwargs: Any,
+            ) -> str:
+                if _out is None:
+                    raise AssertionError(
+                        f"Unexpected LLM call for fast-path case '{_label}'"
+                    )
+                return _out
+
+            with patch("app.agents.supervisor.call_gemini_api", side_effect=_offline_llm):
+                out = supervisor_node(state)
+            route = out.get("route")
         else:
             raw = call_gemini_api(
                 system_prompt=SUPERVISOR_SYSTEM_PROMPT,
