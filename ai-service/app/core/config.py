@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     gemini_embedding_model: str = "gemini-embedding-2"
     embedding_dimension: int = 768
 
+    # Hybrid retrieval & reranking
+    hybrid_search_enabled: bool = True
+    rrf_k: int = 60
+    rerank_enabled: bool = False
+
     # Google Gemini LLM configuration
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"

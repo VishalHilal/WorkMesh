@@ -58,5 +58,29 @@
     ],
     "expected_answer": "The Document Hub supports PDF, DOCX, and TXT files up to 10 MB per file.",
     "expected_chunk_ids": ["chunk-doc-1"]
+  },
+  {
+    "id": "rag_keyword_policy_code",
+    "question": "What does POL-SEC-204 require for VPN access?",
+    "context_chunks": [
+      {
+        "chunk_id": "chunk-sec-204",
+        "content": "Policy POL-SEC-204 mandates hardware MFA and WireGuard VPN for all production SSH access."
+      }
+    ],
+    "expected_answer": "POL-SEC-204 requires hardware MFA and WireGuard VPN for all production SSH access.",
+    "expected_chunk_ids": ["chunk-sec-204"]
+  },
+  {
+    "id": "rag_semantic_time_off",
+    "question": "How much paid time off do staff get when they are unwell?",
+    "context_chunks": [
+      {
+        "chunk_id": "chunk-hr-1",
+        "content": "Full-time employees at WorkMesh Technologies Pvt. Ltd. receive 12 paid sick leave days annually, accruing 1 day per month."
+      }
+    ],
+    "expected_answer": "Full-time employees receive 12 paid sick leave days per year.",
+    "expected_chunk_ids": ["chunk-hr-1"]
   }
 ]
