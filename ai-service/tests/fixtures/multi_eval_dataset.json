@@ -55,18 +55,32 @@
     "id": "route_knowledge",
     "category": "routing",
     "question": "What is our mandatory information security policy for passwords?",
+    "mock_llm_output": "knowledge_agent",
     "expected_route": "knowledge_agent"
   },
   {
     "id": "route_office_email",
     "category": "routing",
     "question": "Draft an email to the engineering team summarizing the Q3 leave policy.",
+    "mock_llm_output": "Route: office_agent",
     "expected_route": "office_agent"
   },
   {
     "id": "route_greeting",
     "category": "routing",
     "question": "Hello! Good morning.",
+    "expected_route": "FINISH"
+  },
+  {
+    "id": "route_off_topic",
+    "category": "routing",
+    "question": "Can you order a pizza for me?",
+    "expected_route": "FINISH"
+  },
+  {
+    "id": "route_utility_date",
+    "category": "routing",
+    "question": "What is today's date?",
     "expected_route": "FINISH"
   },
   {

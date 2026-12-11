@@ -94,6 +94,9 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Offline AI Evals
+        run: python -m scripts.run_evals --mode offline
+
       - name: Test
         run: pytest
 
