@@ -264,3 +264,58 @@ def test_format_mcp_exception_unwraps_taskgroup_and_http_status():
     assert "HTTP 401" in formatted
     assert "invalid_token" in formatted
     assert "TaskGroup" not in formatted
+
+
+def test_selector_preserves_enum_and_default_in_tool_catalog(monkeypatch):
+    captured_prompts: list[str] = []
+
+    def fake_llm(*, system_prompt, user_prompt, chat_history=None, max_output_tokens=None):
+        captured_prompts.append(user_prompt)
+        return (
+            '{"use_mcp": true, "server_id": "srv-1", "tool_name": "issue_write", '
+            '"arguments": {"owner": "VishalHilal", "repo": "WorkMesh", "title": "Bug"}}'
+        )
+
+    monkeypatch.setattr(mcp_client, "call_gemini_api", fake_llm)
+    monkeypatch.setattr(mcp_client, "call_remote_tool", Mock())
+
+    result = mcp_client.select_and_execute_mcp_tool(
+        "Create a GitHub issue for Bug",
+        [
+            {
+                "id": "srv-1",
+                "name": "GitHub",
+                "provider": "github",
+                "server_url": "https://api.githubcopilot.com/mcp/",
+                "transport": "streamable_http",
+                "is_active": True,
+                "discovered_tools": [
+                    {
+                        "name": "issue_write",
+                        "description": "Create or update a GitHub issue",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {
+                                "method": {
+                                    "type": "string",
+                                    "enum": ["create", "update"],
+                                    "default": "create",
+                                },
+                                "owner": {"type": "string"},
+                                "repo": {"type": "string"},
+                                "title": {"type": "string"},
+                            },
+                            "required": ["method", "owner", "repo", "title"],
+                        },
+                    }
+                ],
+            }
+        ],
+    )
+
+    assert len(captured_prompts) == 1
+    assert '"enum":["create","update"]' in captured_prompts[0]
+    assert result is not None
+    _, details = result
+    assert details["pending_approval"] is True
+    assert details["mcp_approval_payload"]["arguments"]["method"] == "create"

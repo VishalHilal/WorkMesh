@@ -304,16 +304,28 @@ def select_and_execute_mcp_tool(
                 if tool_permissions.get(tname) == "deny":
                     continue
                 allowed_tools[sid].add(tname)
-                input_schema = tool.get("input_schema") or {}
-                compact_schema = {}
+                input_schema = tool.get("input_schema") or tool.get("inputSchema") or {}
+                compact_schema: dict[str, Any] = {}
                 if isinstance(input_schema, dict):
                     if isinstance(input_schema.get("required"), list):
                         compact_schema["required"] = input_schema["required"]
                     if isinstance(input_schema.get("properties"), dict):
-                        compact_schema["properties"] = {
-                            k: (v.get("type", "string") if isinstance(v, dict) else "string")
-                            for k, v in input_schema["properties"].items()
-                        }
+                        compact_props: dict[str, Any] = {}
+                        for k, v in input_schema["properties"].items():
+                            if isinstance(v, dict) and (
+                                "enum" in v or "default" in v or "description" in v
+                            ):
+                                prop_meta: dict[str, Any] = {"type": v.get("type", "string")}
+                                if isinstance(v.get("enum"), list):
+                                    prop_meta["enum"] = v["enum"][:10]
+                                if "default" in v:
+                                    prop_meta["default"] = v["default"]
+                                if isinstance(v.get("description"), str) and v["description"].strip():
+                                    prop_meta["description"] = v["description"].strip()[:80]
+                                compact_props[k] = prop_meta
+                            else:
+                                compact_props[k] = v.get("type", "string") if isinstance(v, dict) else "string"
+                        compact_schema["properties"] = compact_props
                 tool_catalog.append(
                     {
                         "server_id": sid,
@@ -342,7 +354,8 @@ def select_and_execute_mcp_tool(
         "or asks about repositories, issues, PRs, channels, or external projects, select the matching MCP tool "
         '(e.g. search_repositories, get_file_contents, list_issues, etc.).\n'
         'Respond ONLY with valid JSON: {"use_mcp": true, "server_id": "...", "tool_name": "...", "arguments": {...}} '
-        'or {"use_mcp": false} only if the request is purely about internal company HR/policy documents, greetings, or office drafting.\n\n'
+        'or {"use_mcp": false} only if the request is purely about internal company HR/policy documents, greetings, or office drafting.\n'
+        "Always include every field listed in input_schema.required and use exact allowed enum values when provided.\n\n"
         f"Available MCP Tools:\n{json.dumps(tool_catalog[:100], separators=(',', ':'))}\n\n"
         f"User Request: {query}"
     )
@@ -374,9 +387,15 @@ def select_and_execute_mcp_tool(
         ),
         {},
     )
-    input_schema = selected_tool.get("input_schema") or {}
+    input_schema = selected_tool.get("input_schema") or selected_tool.get("inputSchema") or {}
     required_fields = input_schema.get("required", []) if isinstance(input_schema, dict) else []
     properties = input_schema.get("properties", {}) if isinstance(input_schema, dict) else {}
+    if isinstance(required_fields, list) and isinstance(properties, dict):
+        for field in required_fields:
+            if field not in arguments:
+                prop_def = properties.get(field)
+                if isinstance(prop_def, dict) and "default" in prop_def:
+                    arguments[field] = prop_def["default"]
     if (
         not isinstance(required_fields, list)
         or any(field not in arguments for field in required_fields)
