@@ -366,6 +366,22 @@ def select_and_execute_mcp_tool(
         max_output_tokens=MCP_SELECTOR_MAX_OUTPUT_TOKENS,
     )
     decision = _extract_json(raw_decision)
+    if decision and decision.get("from_history"):
+        history_answer = call_gemini_api(
+            system_prompt=(
+                "You are WorkMesh AI Assistant. Answer only from the conversation history "
+                "about earlier tool actions and their prepared arguments."
+            ),
+            user_prompt=query,
+            chat_history=history_messages,
+        )
+        return history_answer, {
+            "pending_approval": False,
+            "server_id": "",
+            "server_name": "Conversation",
+            "tool_name": "history",
+            "arguments": {},
+        }
     if not decision or not decision.get("use_mcp"):
         return None
 
@@ -397,17 +413,33 @@ def select_and_execute_mcp_tool(
                 if isinstance(prop_def, dict) and "default" in prop_def:
                     arguments[field] = prop_def["default"]
     if (
-        not isinstance(required_fields, list)
-        or any(field not in arguments for field in required_fields)
-        or (
-            isinstance(input_schema, dict)
-            and input_schema.get("additionalProperties") is False
-            and isinstance(properties, dict)
-            and any(key not in properties for key in arguments)
-        )
+        isinstance(input_schema, dict)
+        and input_schema.get("additionalProperties") is False
+        and isinstance(properties, dict)
     ):
-        logger.warning("MCP selector returned arguments that do not match the discovered input schema")
-        return None
+        arguments = {k: v for k, v in arguments.items() if k in properties}
+
+    missing = (
+        [f for f in required_fields if f not in arguments]
+        if isinstance(required_fields, list)
+        else []
+    )
+    if missing:
+        # Ask the user for the missing fields instead of silently falling through to RAG.
+        missing_server_name = server.get("name", "MCP Server")
+        logger.info("MCP tool '%s' is missing required fields: %s", tool_name, missing)
+        return (
+            f"I can do this with **{missing_server_name} · `{tool_name}`**, but I still need: "
+            + ", ".join(f"`{m}`" for m in missing)
+            + ". Reply with those (e.g. repo as `owner/name`) and I'll prepare it.",
+            {
+                "pending_approval": False,
+                "server_id": server_id,
+                "server_name": missing_server_name,
+                "tool_name": tool_name,
+                "arguments": arguments,
+            },
+        )
 
     server_permissions = server.get("tool_permissions") or {}
     explicit_perm = (
@@ -439,6 +471,7 @@ def select_and_execute_mcp_tool(
             f"I've prepared the **{server_name}** action **`{tool_name}`** for your approval. "
             "Review or edit the parameters below and click **Approve & Execute** to run it."
         )
+        answer += f"\n\nPrepared arguments:\n```json\n{json.dumps(arguments, indent=2)[:1500]}\n```"
         return answer, {
             "pending_approval": True,
             "approval_token": approval_token,
