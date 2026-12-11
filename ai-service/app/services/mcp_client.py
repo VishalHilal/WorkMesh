@@ -355,12 +355,7 @@ def select_and_execute_mcp_tool(
         '(e.g. search_repositories, get_file_contents, list_issues, etc.).\n'
         'Respond ONLY with valid JSON: {"use_mcp": true, "server_id": "...", "tool_name": "...", "arguments": {...}} '
         'or {"use_mcp": false} only if the request is purely about internal company HR/policy documents, greetings, or office drafting.\n'
-        "Always include every field listed in input_schema.required and use exact allowed enum values when provided.\n"
-        "Default GitHub owner is 'vishalHilal'. When searching repositories always scope the query with "
-        "'user:vishalHilal <name>'. 'WorkMesh project' means repo vishalHilal/WorkMesh. "
-        "Use these for owner/repo when creating issues unless the user says otherwise.\n"
-        'If the user asks about a previous tool action or result (e.g. "which issue did you prepare", '
-        '"how did you get this result"), respond {"use_mcp": false, "from_history": true}.\n\n'
+        "Always include every field listed in input_schema.required and use exact allowed enum values when provided.\n\n"
         f"Available MCP Tools:\n{json.dumps(tool_catalog[:100], separators=(',', ':'))}\n\n"
         f"User Request: {query}"
     )
@@ -417,7 +412,6 @@ def select_and_execute_mcp_tool(
                 prop_def = properties.get(field)
                 if isinstance(prop_def, dict) and "default" in prop_def:
                     arguments[field] = prop_def["default"]
-    # Drop keys the tool does not declare instead of rejecting the whole call.
     if (
         isinstance(input_schema, dict)
         and input_schema.get("additionalProperties") is False
