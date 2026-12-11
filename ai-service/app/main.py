@@ -1,3 +1,6 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api.agents import router as agents_router
@@ -10,12 +13,28 @@ from app.api.memory import router as memory_router
 from app.api.reports import router as reports_router
 from app.api.retrieve import router as retrieve_router
 from app.core.config import settings
+from app.services.embeddings import EmbeddingError, validate_embedding_config
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        validate_embedding_config()
+    except EmbeddingError as exc:
+        if settings.environment.lower() == "production":
+            raise
+        logger.warning("Embedding config check: %s", exc)
+    yield
+
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     docs_url="/docs" if settings.debug else None,
     redoc_url="/redoc" if settings.debug else None,
+    lifespan=lifespan,
 )
 
 app.include_router(health_router, prefix="/api/v1/health", tags=["health"])

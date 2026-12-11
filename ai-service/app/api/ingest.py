@@ -5,11 +5,16 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_engine
 from app.models.chunk import DocumentChunk
 from app.schemas.ingest import IngestData, IngestRequest, IngestResponse
 from app.services.chunker import chunk_text
-from app.services.embeddings import generate_embeddings
+from app.services.embeddings import (
+    EmbeddingError,
+    _validate_vectors,
+    generate_embeddings,
+)
 from app.services.parser import parse_document
 from app.services.storage import download_object
 
@@ -71,9 +76,13 @@ def ingest_document(payload: IngestRequest) -> IngestResponse:
                 meta={"timestamp": datetime.now(UTC).isoformat()},
             )
 
-        # 5. Compute vector embeddings
+        # 5. Compute and validate vector embeddings before indexing
         texts = [c["content"] for c in chunks]
-        embeddings = generate_embeddings(texts)
+        embeddings = _validate_vectors(
+            generate_embeddings(texts),
+            expected_count=len(chunks),
+            expected_dim=settings.embedding_dimension,
+        )
 
         # 6. Bulk insert chunks into PostgreSQL with pgvector within a single transaction
         with Session(engine) as session:
@@ -132,7 +141,12 @@ def ingest_document(payload: IngestRequest) -> IngestResponse:
         except Exception as db_err:  # noqa: BLE001
             logger.error(f"Could not record FAILED status for document: {db_err}")
 
+        status_code = (
+            status.HTTP_503_SERVICE_UNAVAILABLE
+            if isinstance(err, EmbeddingError)
+            else status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status_code,
             detail=f"Document ingestion failed: {err}",
         ) from err
