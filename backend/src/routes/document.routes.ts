@@ -489,4 +489,71 @@ documentsRouter.post('/:id/retry', async (req: Request, res: Response, next: Nex
   }
 })
 
+// GET /api/v1/documents/:id/job — return live background ingestion stage & status
+documentsRouter.get('/:id/job', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const companyId = getAuthenticatedCompanyId(req)
+    const id = req.params.id as string
+
+    const document = await prisma.document.findFirst({
+      where: { id, companyId },
+      select: {
+        id: true,
+        companyId: true,
+        status: true,
+        chunkCount: true,
+        errorMessage: true,
+        updatedAt: true,
+      },
+    })
+
+    if (!document) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: 'Document not found.' },
+        meta: { timestamp: new Date().toISOString() },
+      })
+      return
+    }
+
+    const aiServiceUrl = env.AI_SERVICE_URL || process.env.AI_SERVICE_URL || 'http://localhost:8000'
+    try {
+      const jobRes = await fetch(`${aiServiceUrl}/api/v1/ingest/status/${encodeURIComponent(id)}`, {
+        headers: { 'X-Internal-Key': env.INTERNAL_API_KEY },
+      })
+      if (jobRes.ok) {
+        const jobBody = (await jobRes.json()) as { data?: Record<string, unknown> }
+        if (jobBody.data) {
+          res.status(200).json({
+            success: true,
+            data: jobBody.data,
+            meta: { timestamp: new Date().toISOString() },
+          })
+          return
+        }
+      }
+    } catch {
+      // Fall back to persisted document status if AI service has no in-memory job
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        job_id: null,
+        document_id: document.id,
+        company_id: document.companyId,
+        chunk_count: document.chunkCount,
+        status: document.status,
+        stage: document.status,
+        attempt: 1,
+        max_attempts: 3,
+        deduplicated: false,
+        error: document.errorMessage,
+      },
+      meta: { timestamp: document.updatedAt.toISOString() },
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
 export { documentsRouter }
